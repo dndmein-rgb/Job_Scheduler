@@ -1,5 +1,8 @@
 import { generateId } from "@job-platform/shared-utils";
-import { JOB_EVENT_TYPES, WORKER_EVENT_TYPES } from "@job-platform/shared-events";
+import {
+  JOB_EVENT_TYPES,
+  WORKER_EVENT_TYPES,
+} from "@job-platform/shared-events";
 import { TOPICS } from "@job-platform/shared-kafka";
 import { prisma } from "../infrastructure/prisma.js";
 import { enqueueJob } from "../infrastructure/bullmq.js";
@@ -17,12 +20,53 @@ import { logger } from "../config/logger.js";
  * We clear the lease and re-enqueue so another worker can claim it.
  */
 export class ReaperService {
+  async tick(): Promise<{
+    jobsRecovered: number;
+    workersMarkedOffline: number;
+    strandedReenqueued: number;
+  }> {
+    const jobsRecovered = await this.reapExpiredLeases();
+    const workersMarkedOffline = await this.markStaleWorkersOffline();
+    const strandedReenqueued = await this.reenqueueStrandedQueued();
+    return { jobsRecovered, workersMarkedOffline, strandedReenqueued };
+  }
+  /**
+   * Re-enqueue QUEUED rows untouched past a grace period. Covers the case where
+   * the DB commit succeeded but the BullMQ add failed.
+   * Cost note: a long backlog gets re-added each tick; BullMQ dedupes those
+   * (same stateVersion), so this is cheap but not free. A (status, updatedAt)
+   * index would make the sweep cheaper; add it with a migration later.
+   */
+  async reenqueueStrandedQueued(): Promise<number> {
+    const cutoff = new Date(Date.now() - config.STRANDED_QUEUED_AGE_MS);
 
-  async tick(): Promise<{ jobsRecovered: number; workersMarkedOffline: number }> {
-      const jobsRecovered = await this.reapExpiredLeases();
-      const workersMarkedOffline = await this.markStaleWorkersOffline();
-      return { jobsRecovered, workersMarkedOffline };
+    const stranded = await prisma.job.findMany({
+      where: { status: "QUEUED", updatedAt: { lt: cutoff } },
+      take: 100,
+      orderBy: { updatedAt: "asc" },
+    });
+
+    let count = 0;
+    for (const job of stranded) {
+      try {
+        await enqueueJob(job.id, job.priority, {
+          stateVersion: job.updatedAt.getTime(),
+        });
+        count += 1;
+      } catch (err) {
+        logger.error("Reaper: failed to re-enqueue stranded job", {
+          jobId: job.id,
+          err,
+        });
+      }
     }
+
+    if (count > 0) {
+      logger.warn("Re-enqueued stranded QUEUED jobs", { count });
+    }
+    return count;
+  }
+
   private async reapExpiredLeases(): Promise<number> {
     const cutoff = new Date(Date.now() - config.LEASE_GRACE_MS);
 
@@ -94,7 +138,7 @@ export class ReaperService {
         }
         // Re-enqueue after the DB commit (same pattern as job-service create).
         try {
-          await enqueueJob(job.id,job.priority);
+          await enqueueJob(job.id, job.priority);
         } catch (err) {
           logger.error(
             "Reaper: DB recovered but enqueue failed (job is QUEUED)",
@@ -119,82 +163,81 @@ export class ReaperService {
     return recovered;
   }
   /**
-     * ONLINE workers whose heartbeat is older than WORKER_STALE_MS → OFFLINE.
-     * Why? Crash / kill -9 never runs markOffline(); the table would lie forever.
-     */
-    private async markStaleWorkersOffline(): Promise<number> {
-      const cutoff = new Date(Date.now() - config.WORKER_STALE_MS);
-  
-      const stale = await prisma.worker.findMany({
-        where: {
-          status: "ONLINE",
-          lastHeartbeatAt: { lt: cutoff },
-        },
-        take: 50,
-        orderBy: { lastHeartbeatAt: "asc" },
-      });
-  
-      if (stale.length === 0) return 0;
-  
-      let marked = 0;
-  
-      for (const w of stale) {
-        try {
-          const eventId = generateId();
-          const didMark = await prisma.$transaction(async (tx) => {
-            const updated = await tx.worker.updateMany({
-              where: {
-                id: w.id,
-                status: "ONLINE",
-                lastHeartbeatAt: { lt: cutoff },
-              },
-              data: {
-                status: "OFFLINE",
-              },
-            });
-  
-            if (updated.count === 0) return false;
-  
-            await tx.outbox.create({
-              data: {
-                id: generateId(),
+   * ONLINE workers whose heartbeat is older than WORKER_STALE_MS → OFFLINE.
+   * Why? Crash / kill -9 never runs markOffline(); the table would lie forever.
+   */
+  private async markStaleWorkersOffline(): Promise<number> {
+    const cutoff = new Date(Date.now() - config.WORKER_STALE_MS);
+
+    const stale = await prisma.worker.findMany({
+      where: {
+        status: "ONLINE",
+        lastHeartbeatAt: { lt: cutoff },
+      },
+      take: 50,
+      orderBy: { lastHeartbeatAt: "asc" },
+    });
+
+    if (stale.length === 0) return 0;
+
+    let marked = 0;
+
+    for (const w of stale) {
+      try {
+        const eventId = generateId();
+        const didMark = await prisma.$transaction(async (tx) => {
+          const updated = await tx.worker.updateMany({
+            where: {
+              id: w.id,
+              status: "ONLINE",
+              lastHeartbeatAt: { lt: cutoff },
+            },
+            data: {
+              status: "OFFLINE",
+            },
+          });
+
+          if (updated.count === 0) return false;
+
+          await tx.outbox.create({
+            data: {
+              id: generateId(),
+              eventId,
+              eventType: WORKER_EVENT_TYPES.OFFLINE,
+              topic: TOPICS.WORKER_EVENTS,
+              payload: {
                 eventId,
                 eventType: WORKER_EVENT_TYPES.OFFLINE,
-                topic: TOPICS.WORKER_EVENTS,
+                occurredAt: new Date().toISOString(),
+                workerId: w.id,
                 payload: {
-                  eventId,
-                  eventType: WORKER_EVENT_TYPES.OFFLINE,
-                  occurredAt: new Date().toISOString(),
-                  workerId: w.id,
-                  payload: {
-                    reason: "stale_heartbeat",
-                    lastHeartbeatAt: w.lastHeartbeatAt.toISOString(),
-                  },
+                  reason: "stale_heartbeat",
+                  lastHeartbeatAt: w.lastHeartbeatAt.toISOString(),
                 },
               },
-            });
-  
-            return true;
+            },
           });
-  
-          if (didMark) {
-            marked += 1;
-            logger.warn("Worker marked offline (stale heartbeat)", {
-              workerId: w.id,
-              lastHeartbeatAt: w.lastHeartbeatAt.toISOString(),
-            });
-          }
-        } catch (err) {
-          logger.error("Failed to mark stale worker offline", {
+
+          return true;
+        });
+
+        if (didMark) {
+          marked += 1;
+          logger.warn("Worker marked offline (stale heartbeat)", {
             workerId: w.id,
-            err,
+            lastHeartbeatAt: w.lastHeartbeatAt.toISOString(),
           });
         }
+      } catch (err) {
+        logger.error("Failed to mark stale worker offline", {
+          workerId: w.id,
+          err,
+        });
       }
-  
-      return marked;
     }
-}
 
+    return marked;
+  }
+}
 
 export const reaperService = new ReaperService();
