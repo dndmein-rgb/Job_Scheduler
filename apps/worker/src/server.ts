@@ -4,9 +4,10 @@ import { logger } from "./config/logger.js";
 import { redis } from "./infrastructure/redis.js";
 import { prisma } from "./infrastructure/prisma.js";
 import { jobLifecycle } from "./services/job-lifecycle.service.js";
-import { getProcessor } from "./processors/index.js";
+import { getProcessor, hasProcessor } from "./processors/index.js";
 import { startLeaseHeartbeat } from "./services/lease-heartbeat.js";
 import { workerRegistry } from "./services/worker-registry.service.js";
+import { routeClaimedJob } from "./services/job-routing.js";
 
 const JOB_QUEUE_NAME = "jobs";
 
@@ -28,6 +29,12 @@ async function main() {
       const t0 = Date.now();
 
       const claimed = await jobLifecycle.claim(jobId);
+      if (!claimed) {
+        // Duplicate or stale queue message: the DB says this job is not ours to run.
+        logger.debug("Queue message skipped – job not claimable", { jobId });
+        return;
+      }
+
       const stopHeartbeat = startLeaseHeartbeat(jobId);
 
       try {
@@ -41,11 +48,18 @@ async function main() {
           return;
         }
 
-        if (!workerRegistry.canProcess(claimed.type)) {
-          await jobLifecycle.releaseToQueue(
-            jobId,
-            `worker ${config.WORKER_ID} lacks capability ${claimed.type}`,
-          );
+        const decision = routeClaimedJob({
+          type: claimed.type,
+          hasProcessor: hasProcessor(claimed.type),
+          canProcess: workerRegistry.canProcess(claimed.type),
+        });
+
+        if (decision.action === "fail") {
+          await jobLifecycle.failPermanently(jobId, decision.reason);
+          return;
+        }
+        if (decision.action === "release") {
+          await jobLifecycle.releaseToQueue(jobId, decision.reason, decision.delayMs);
           return;
         }
 

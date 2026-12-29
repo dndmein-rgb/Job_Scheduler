@@ -78,7 +78,7 @@ export class JobLifecycleService {
         jobId,
         status: current.status,
       });
-      throw new Error(`Job not claimable: ${current.status}`);
+      return null;
     }
 
     return {
@@ -431,10 +431,53 @@ export class JobLifecycleService {
   }
 
   /**
+   * Terminal failure that must not consume retries (e.g. no processor exists).
+   * RUNNING (owned by this worker) -> DEAD in one transaction, with a DEAD outbox event.
+   */
+  async failPermanently(jobId: string, reason: string): Promise<void> {
+    const eventId = generateId();
+
+    const dead = await prisma.$transaction(async (tx) => {
+      const updated = await tx.job.updateMany({
+        where: { id: jobId, status: "RUNNING", leaseOwner: config.WORKER_ID },
+        data: { status: "DEAD", error: reason, leaseOwner: null, leaseExpiresAt: null },
+      });
+      if (updated.count === 0) return null;
+
+      const job = await tx.job.findUniqueOrThrow({ where: { id: jobId } });
+
+      await tx.outbox.create({
+        data: {
+          id: generateId(),
+          eventId,
+          eventType: JOB_EVENT_TYPES.DEAD,
+          topic: TOPICS.JOB_EVENTS,
+          payload: {
+            eventId,
+            eventType: JOB_EVENT_TYPES.DEAD,
+            occurredAt: new Date().toISOString(),
+            jobId,
+            jobType: job.type,
+            tenantId: job.tenantId,
+            payload: { attempts: job.attempts, lastError: reason },
+          },
+        },
+      });
+      return job;
+    });
+
+    if (!dead) {
+      logger.warn("failPermanently skipped – not owned RUNNING", { jobId });
+      return;
+    }
+    logger.error("Job dead – permanent failure", { jobId, reason });
+  }
+
+  /**
    * Worker cannot run this type: put back to QUEUED and re-enqueue.
    * Does not count as a failure / attempt.
    */
-  async releaseToQueue(jobId: string, reason: string): Promise<void> {
+    async releaseToQueue(jobId: string, reason: string, delayMs = 0): Promise<void> {
     const eventId = generateId();
   
     const released = await prisma.$transaction(async (tx) => {
@@ -496,7 +539,7 @@ export class JobLifecycleService {
     }
   
     try {
-      await enqueueJob(jobId,released.priority);
+      await enqueueJob(jobId,released.priority,{delayMs});
     } catch (err) {
       logger.error("releaseToQueue: DB QUEUED but enqueue failed", { jobId, err });
     }

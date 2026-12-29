@@ -40,6 +40,9 @@ export enum JobType{
     CLEANUP = "CLEANUP",
 }
 
+/** Types with a registered processor. Keep in sync with apps/worker/src/processors. */
+export const SUPPORTED_JOB_TYPES = [JobType.SEND_EMAIL] as const;
+
 export interface JobPayload{
   [key:string]:unknown
 }

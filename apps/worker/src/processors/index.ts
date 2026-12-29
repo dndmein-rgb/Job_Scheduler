@@ -6,10 +6,13 @@ const registry: Record<string, Processor> = {
   SEND_EMAIL: sendEmailProcessor,
 };
 
+export function hasProcessor(type: string): boolean {
+  return Object.hasOwn(registry, type);
+}
+
 export function getProcessor(type: string): Processor {
-  const p = registry[type];
-  if (!p) {
+  if (!hasProcessor(type)) {
     throw new Error(`No processor registered for job type: ${type}`);
   }
-  return p;
+  return registry[type]!;
 }

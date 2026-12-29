@@ -1,8 +1,8 @@
-import { JobPriority, JobStatus } from "@job-platform/shared-types";
+import { JobPriority, JobStatus,SUPPORTED_JOB_TYPES } from "@job-platform/shared-types";
 import { z } from "zod";
 
 export const createJobBodySchema = z.object({
-  type: z.string().min(1).max(128),
+  type: z.enum(SUPPORTED_JOB_TYPES),
   payload: z.record(z.unknown()).default({}),
   priority: z.nativeEnum(JobPriority).optional(),
   maxAttempts: z.number().int().min(1).max(25).optional(),

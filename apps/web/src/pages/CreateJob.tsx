@@ -84,9 +84,6 @@ export function CreateJob() {
             onChange={(e) => setType(e.target.value)}
           >
             <option value="SEND_EMAIL">SEND_EMAIL</option>
-            <option value="GENERATE_REPORT">GENERATE_REPORT</option>
-            <option value="PROCESS_WEBHOOK">PROCESS_WEBHOOK</option>
-            <option value="CLEANUP">CLEANUP</option>
           </select>
         </label>
 
