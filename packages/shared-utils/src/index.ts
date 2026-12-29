@@ -8,6 +8,7 @@ export {
 
 import { v4 as uuidv4 } from "uuid";
 import type { Uuid } from "@job-platform/shared-types";
+export * from "./queue-id.js";
 
 export function generateId(): Uuid {
   return uuidv4() as Uuid;

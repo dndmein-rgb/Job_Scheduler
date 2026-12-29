@@ -26,7 +26,7 @@ Directory structure:
     │   │       │   ├── readiness.ts
     │   │       │   └── redis.ts
     │   │       ├── middlewares/
-    │   │       │   ├── admin-auth,middleware.ts
+    │   │       │   ├── admin-auth.middleware.ts
     │   │       │   ├── cors.middleware.ts
     │   │       │   ├── error.middleware.ts
     │   │       │   ├── rate-limit.middleware.ts
@@ -335,7 +335,7 @@ services:
       REDIS_URL: "redis://:${REDIS_PASSWORD:-jobplatform}@redis:6379"
       KAFKA_BROKER: kafka:9092
       KAFKA_CLIENT_ID: job-service
-      CLIENT_ORIGINS: http://localhost:3000
+      CLIENT_ORIGINS: http://localhost:5173
       RATE_LIMIT_ENABLED: "true"
       RATE_LIMIT_WINDOW_MS: "60000"
       RATE_LIMIT_MAX_GLOBAL: "120"
@@ -827,6 +827,8 @@ export const config = {
   ...parsed.data,
   SERVICE_NAME: "job-service",
 } as const;
+
+console.log("CLIENT_ORIGIN", config.CLIENT_ORIGINS);
 
 
 ================================================
@@ -1390,7 +1392,7 @@ export default RedisClient;
 
 
 ================================================
-FILE: apps/job-service/src/middlewares/admin-auth,middleware.ts
+FILE: apps/job-service/src/middlewares/admin-auth.middleware.ts
 ================================================
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { AppError } from "@job-platform/shared-utils";
@@ -1439,27 +1441,26 @@ FILE: apps/job-service/src/middlewares/cors.middleware.ts
 import cors from "cors";
 import { config } from "../config/index.js";
 
-const allowedOrigins = config.CLIENT_ORIGINS
-
+const allowedOrigins = config.CLIENT_ORIGINS;
 
 export const corsMiddleware = cors({
   origin: (origin, callback) => {
-    // Requests without an Origin header include curl, Postman,
-    // and server-to-server requests.
+    // no Origin = curl / server-to-server
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
       return;
     }
-
-    callback(new Error("Origin not allowed by CORS"));
+    callback(new Error(`Origin not allowed by CORS: ${origin}`));
   },
-
   credentials: true,
-
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-
-  allowedHeaders: ["Content-Type", "Authorization"],
-
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization",
+    "X-API-Key",
+    "X-Requested-With",
+  ],
+  exposedHeaders: ["Retry-After", "RateLimit-Limit", "RateLimit-Remaining"],
   optionsSuccessStatus: 204,
 });
 
@@ -1810,7 +1811,7 @@ import {
   listDeadJobs,
   retryDeadJob,
 } from "./admin.controller.js";
-import { adminAuth } from "../../middlewares/admin-auth,middleware.js";
+import { adminAuth } from "../../middlewares/admin-auth.middleware.js";
 
 const router = Router();
 
