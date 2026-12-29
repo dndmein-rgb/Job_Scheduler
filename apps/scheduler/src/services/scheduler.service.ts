@@ -79,7 +79,7 @@ export class SchedulerService {
         }
 
         try {
-          await enqueueJob(job.id);
+          await enqueueJob(job.id,job.priority);
         } catch (err) {
           logger.error(
             "Scheduler: DB promoted but enqueue failed (job is QUEUED)",
