@@ -45,19 +45,18 @@ leaseOwner     String?
 leaseExpiresAt  DateTime?
 scheduledAt      DateTime?
 idempotencyKey    String?
-tenantId        String?
+tenantId        String
   cancelRequested Boolean     @default(false)
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
   startedAt       DateTime?
   completedAt     DateTime?
 
-  @@unique([idempotencyKey])
+  @@unique([tenantId, idempotencyKey])
     @@index([status])
     @@index([status, scheduledAt])
     @@index([leaseExpiresAt])
     @@index([status, priority, createdAt])
-    @@index([tenantId])
     @@map("jobs")
 }
 

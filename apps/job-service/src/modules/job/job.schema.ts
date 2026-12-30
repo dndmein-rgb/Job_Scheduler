@@ -8,8 +8,7 @@ export const createJobBodySchema = z.object({
   maxAttempts: z.number().int().min(1).max(25).optional(),
   scheduledAt: z.coerce.date().optional().nullable(),
   idempotencyKey: z.string().min(1).max(256).optional().nullable(),
-  tenantId: z.string().min(1).max(128).optional().nullable(),
-});
+}).strict();
 
 export type CreateJobInput = z.infer<typeof createJobBodySchema>;
 

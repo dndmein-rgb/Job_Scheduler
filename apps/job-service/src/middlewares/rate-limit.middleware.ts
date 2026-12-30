@@ -111,20 +111,15 @@ export const globalRateLimiter: RequestHandler = (req, res, next) => {
  * POST /jobs – key by tenantId if present, else IP.
  * Note: body is available only after express.json().
  */
+/**
+ * POST /jobs is keyed by tenant. requireAuth runs first, so req.auth is always set here.
+ * Keying on body.tenantId would let a client rotate tenant names to dodge the limit.
+ */
 const createJobKeyGenerator: ValueDeterminingMiddleware<string> = (
   req: Request,
   _res: Response,
 ) => {
-  const body = req.body as { tenantId?: unknown } | undefined;
-  const tenantId =
-    body && typeof body.tenantId === "string" && body.tenantId.length > 0
-      ? body.tenantId
-      : null;
-
-  if (tenantId) {
-    return `tenant:${tenantId}`;
-  }
-  return `ip:${clientIp(req)}`;
+  return req.auth ? `tenant:${req.auth.tenantId}` : `ip:${clientIp(req)}`;
 };
 
 export const createJobRateLimiter = createRateLimiter({

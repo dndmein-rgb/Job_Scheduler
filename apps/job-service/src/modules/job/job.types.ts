@@ -9,7 +9,7 @@ export type CreateJobWriteData = {
   maxAttempts: number;
   scheduledAt: Date | null;
   idempotencyKey: string | null;
-  tenantId: string | null;
+  tenantId: string ;
 };
 export type ListJobsFilter = {
   status?: JobStatus;

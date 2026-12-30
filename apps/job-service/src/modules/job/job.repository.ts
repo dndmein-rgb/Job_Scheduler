@@ -14,11 +14,11 @@ export class JobRepository implements JobInterface {
       where: { id },
     });
   }
-  async findByIdempotencyKey(key: string): Promise<Job | null> {
-    return prisma.job.findUnique({
-      where: { idempotencyKey: key },
-    });
-  }
+  async findByIdempotencyKey(tenantId: string, key: string): Promise<Job | null> {
+      return prisma.job.findUnique({
+        where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: key } },
+      });
+    }
   /**
    * Create job + outbox row(s) atomically.
    * Why one transaction? Outbox pattern — no dual-write with Kafka.
@@ -39,7 +39,7 @@ export class JobRepository implements JobInterface {
           maxAttempts: data.maxAttempts??3,
           scheduledAt: data.scheduledAt,
           idempotencyKey: data.idempotencyKey ?? null,
-          tenantId: data.tenantId ?? null,
+          tenantId: data.tenantId,
           attempts: 0,
           cancelRequested: false,
         },
