@@ -9,7 +9,8 @@ import { globalRateLimiter } from "./middlewares/rate-limit.middleware.js";
 import healthRoutes from "./modules/health/health.route.js";
 import jobRoutes from "./modules/job/job.route.js";
 import workerRoutes from "./modules/worker/worker.route.js";
-import adminRoutes from "./modules/admin/admin.route.js";  
+import adminRoutes from "./modules/admin/admin.route.js"; 
+import authRoutes from "./modules/auth/auth.route.js";
 
 export function createApp() {
   const app = express();
@@ -24,6 +25,7 @@ export function createApp() {
   app.use("/jobs", jobRoutes);
   app.use("/workers", workerRoutes);
   app.use("/admin", adminRoutes);  
+   app.use("/auth", authRoutes);
 
   app.use((_req, res) => {
     res.status(404).json({

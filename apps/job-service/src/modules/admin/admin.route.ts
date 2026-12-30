@@ -1,5 +1,8 @@
 import { Router } from "express";
-import { validateBody, validateQuery } from "../../middlewares/validate.middleware.js";
+import {
+  validateBody,
+  validateQuery,
+} from "../../middlewares/validate.middleware.js";
 import {
   cancelDeadBodySchema,
   listDeadJobsQuerySchema,
@@ -12,11 +15,14 @@ import {
   listDeadJobs,
   retryDeadJob,
 } from "./admin.controller.js";
-import { adminAuth } from "../../middlewares/admin-auth.middleware.js";
+import {
+  requireAuth,
+  requireAdmin,
+} from "../../middlewares/auth.middleware.js";
 
 const router = Router();
 
-router.use(adminAuth);
+router.use(requireAuth, requireAdmin);
 
 /** List DEAD jobs (DLQ view) */
 router.get("/dead-jobs", validateQuery(listDeadJobsQuerySchema), listDeadJobs);
@@ -33,7 +39,6 @@ router.post(
 
 /** Aggregate job counts by status */
 router.get("/stats", getStats);
-
 
 // unlock “everything” for the frontend
 router.get("/queues", getQueueStats);
