@@ -7,6 +7,14 @@ import { logger } from "../config/logger.js";
  * At-least-once: crash after produce but before mark published may re-send.
  * Consumers should key off eventId.
  */
+
+type OutboxRow = {
+  id: string;
+  eventId: string;
+  eventType: string;
+  topic: string;
+  payload: unknown;
+};
 export class OutboxPublisher {
   private running = false;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -34,42 +42,54 @@ export class OutboxPublisher {
     if (!this.running || this.tickInFlight) return;
     this.tickInFlight = true;
     try {
-      const batch = await prisma.outbox.findMany({
-        where: { publishedAt: null },
-        orderBy: { createdAt: "asc" },
-        take: 50,
-      });
+      await prisma.$transaction(
+        async (tx) => {
+          // 1. Lock a batch. Rows locked by another replica are skipped.
+          const rows = await tx.$queryRaw<OutboxRow[]>`
+            SELECT id, "eventId", "eventType", topic, payload
+            FROM outbox
+            WHERE "publishedAt" IS NULL
+            ORDER BY "createdAt" ASC
+            LIMIT 50
+            FOR UPDATE SKIP LOCKED
+          `;
 
-      for (const row of batch) {
-        try {
-          await kafkaProducer.send({
-            topic: row.topic,
-            messages: [
-              {
-                key: row.eventId,
-                value: JSON.stringify(row.payload),
-                headers: {
-                  eventType: row.eventType,
-                  eventId: row.eventId,
-                },
-              },
-            ],
-          });
+          for (const row of rows) {
+            // 2. Send first. If Kafka fails, stop the batch.
+            try {
+              await kafkaProducer.send({
+                topic: row.topic,
+                messages: [
+                  {
+                    key: row.eventId,
+                    value: JSON.stringify(row.payload),
+                    headers: {
+                      eventType: row.eventType,
+                      eventId: row.eventId,
+                    },
+                  },
+                ],
+              });
+            } catch (err) {
+              logger.error("Failed to publish outbox row", {
+                outboxId: row.id,
+                eventType: row.eventType,
+                err,
+              });
+              break;
+            }
 
-          await prisma.outbox.update({
-            where: { id: row.id },
-            data: { publishedAt: new Date() },
-          });
-        } catch (err) {
-          logger.error("Failed to publish outbox row", {
-            outboxId: row.id,
-            eventType: row.eventType,
-            err,
-          });
-          // stop this batch; retry next tick
-          break;
-        }
-      }
+            // 3. Mark this row as published, one row at a time.
+            await tx.outbox.update({
+              where: { id: row.id },
+              data: { publishedAt: new Date() },
+            });
+          }
+          // 4. Returning normally commits the transaction, so rows sent
+          //    before a failure stay marked and the lock is released.
+        },
+        { timeout: 30_000 },
+      );
     } catch (err) {
       logger.error("OutboxPublisher tick failed", { err });
     } finally {

@@ -195,7 +195,8 @@ Directory structure:
     │           └── queue-id.ts
     └── tests/
         └── integration/
-            └── bullmq-enqueue.test.ts
+            ├── bullmq-enqueue.test.ts
+            └── claim-race.test.ts
 
 ================================================
 FILE: docker-compose.yml
@@ -366,7 +367,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: job-platform-worker
     command: ["node", "apps/worker/dist/server.js"]
     restart: unless-stopped
     environment:
@@ -375,7 +375,6 @@ services:
       REDIS_URL: "redis://:${REDIS_PASSWORD:-jobplatform}@redis:6379"
       KAFKA_BROKER: kafka:9092
       KAFKA_CLIENT_ID: worker
-      WORKER_ID: worker-1
       WORKER_CAPABILITIES: SEND_EMAIL,GENERATE_REPORT
       LEASE_MS: "30000"
     depends_on:
@@ -686,11 +685,12 @@ FILE: apps/job-service/tsconfig.json
     "rootDir": "./src",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-     "types":["node"]
+    "types": ["node"],
   },
   "include": ["src/**/*"],
-
+  "exclude": ["src/**/*.test.ts"],
 }
+
 
 
 ================================================
@@ -740,7 +740,7 @@ export function createApp() {
   app.use(healthRoutes);
   app.use("/jobs", jobRoutes);
   app.use("/workers", workerRoutes);
-  app.use("/admin", adminRoutes);  // ← add
+  app.use("/admin", adminRoutes);  
 
   app.use((_req, res) => {
     res.status(404).json({
@@ -1112,6 +1112,14 @@ import { logger } from "../config/logger.js";
  * At-least-once: crash after produce but before mark published may re-send.
  * Consumers should key off eventId.
  */
+
+type OutboxRow = {
+  id: string;
+  eventId: string;
+  eventType: string;
+  topic: string;
+  payload: unknown;
+};
 export class OutboxPublisher {
   private running = false;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -1139,42 +1147,54 @@ export class OutboxPublisher {
     if (!this.running || this.tickInFlight) return;
     this.tickInFlight = true;
     try {
-      const batch = await prisma.outbox.findMany({
-        where: { publishedAt: null },
-        orderBy: { createdAt: "asc" },
-        take: 50,
-      });
+      await prisma.$transaction(
+        async (tx) => {
+          // 1. Lock a batch. Rows locked by another replica are skipped.
+          const rows = await tx.$queryRaw<OutboxRow[]>`
+            SELECT id, "eventId", "eventType", topic, payload
+            FROM outbox
+            WHERE "publishedAt" IS NULL
+            ORDER BY "createdAt" ASC
+            LIMIT 50
+            FOR UPDATE SKIP LOCKED
+          `;
 
-      for (const row of batch) {
-        try {
-          await kafkaProducer.send({
-            topic: row.topic,
-            messages: [
-              {
-                key: row.eventId,
-                value: JSON.stringify(row.payload),
-                headers: {
-                  eventType: row.eventType,
-                  eventId: row.eventId,
-                },
-              },
-            ],
-          });
+          for (const row of rows) {
+            // 2. Send first. If Kafka fails, stop the batch.
+            try {
+              await kafkaProducer.send({
+                topic: row.topic,
+                messages: [
+                  {
+                    key: row.eventId,
+                    value: JSON.stringify(row.payload),
+                    headers: {
+                      eventType: row.eventType,
+                      eventId: row.eventId,
+                    },
+                  },
+                ],
+              });
+            } catch (err) {
+              logger.error("Failed to publish outbox row", {
+                outboxId: row.id,
+                eventType: row.eventType,
+                err,
+              });
+              break;
+            }
 
-          await prisma.outbox.update({
-            where: { id: row.id },
-            data: { publishedAt: new Date() },
-          });
-        } catch (err) {
-          logger.error("Failed to publish outbox row", {
-            outboxId: row.id,
-            eventType: row.eventType,
-            err,
-          });
-          // stop this batch; retry next tick
-          break;
-        }
-      }
+            // 3. Mark this row as published, one row at a time.
+            await tx.outbox.update({
+              where: { id: row.id },
+              data: { publishedAt: new Date() },
+            });
+          }
+          // 4. Returning normally commits the transaction, so rows sent
+          //    before a failure stay marked and the lock is released.
+        },
+        { timeout: 30_000 },
+      );
     } catch (err) {
       logger.error("OutboxPublisher tick failed", { err });
     } finally {
@@ -1184,6 +1204,7 @@ export class OutboxPublisher {
 }
 
 export const outboxPublisher = new OutboxPublisher();
+
 
 
 ================================================
@@ -1641,8 +1662,7 @@ export const createRateLimiter = ({
   return rateLimit(options);
 };
 
-/** Broad API shield (optional) */
-export const globalRateLimiter = createRateLimiter({
+const globalLimiter = createRateLimiter({
   windowMs: config.RATE_LIMIT_WINDOW_MS * 15,
   limit: config.RATE_LIMIT_MAX_GLOBAL * 10,
   prefix: "job-global",
@@ -1651,6 +1671,15 @@ export const globalRateLimiter = createRateLimiter({
     message: "Too many requests. Please try again later.",
   },
 });
+
+/** Honor RATE_LIMIT_ENABLED for the global shield too */
+export const globalRateLimiter: RequestHandler = (req, res, next) => {
+  if (!config.RATE_LIMIT_ENABLED) {
+    next();
+    return;
+  }
+  return globalLimiter(req, res, next);
+};
 
 /**
  * POST /jobs â€“ key by tenantId if present, else IP.
@@ -3096,11 +3125,12 @@ FILE: apps/reaper/tsconfig.json
     "outDir": "./dist",
     "rootDir": "./src",
     "module": "NodeNext",
-    "moduleResolution": "NodeNext"
+    "moduleResolution": "NodeNext",
   },
   "include": ["src/**/*"],
-
+  "exclude": ["src/**/*.test.ts"],
 }
+
 
 
 ================================================
@@ -3751,11 +3781,12 @@ FILE: apps/scheduler/tsconfig.json
     "outDir": "./dist",
     "rootDir": "./src",
     "module": "NodeNext",
-    "moduleResolution": "NodeNext"
+    "moduleResolution": "NodeNext",
   },
   "include": ["src/**/*"],
-  
+  "exclude": ["src/**/*.test.ts"],
 }
+
 
 
 ================================================
@@ -5672,7 +5703,7 @@ FILE: apps/worker/tsconfig.json
     "moduleResolution": "NodeNext"
   },
   "include": ["src/**/*"],
-
+  "exclude": ["src/**/*.test.ts"]
 }
 
 
@@ -5800,11 +5831,14 @@ FILE: apps/worker/src/config/index.ts
 ================================================
 import "dotenv/config";
 import { z } from "zod";
+import os from "node:os";
 
 const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+  NODE_ENV: z
+    .enum(["development", "production", "test"])
+    .default("development"),
   LOG_LEVEL: z.string().default("info"),
-  WORKER_ID: z.string().default(`worker-${process.pid}`),
+  WORKER_ID: z.string().default(`worker-${os.hostname()}`),
   WORKER_CAPABILITIES: z.string().default("SEND_EMAIL"),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().default("redis://:jobplatform@localhost:6381"),
@@ -5817,15 +5851,21 @@ const envSchema = z.object({
 const parsed = envSchema.safeParse(process.env);
 
 if (!parsed.success) {
-  console.error("Invalid environment variables:", parsed.error.flatten().fieldErrors);
+  console.error(
+    "Invalid environment variables:",
+    parsed.error.flatten().fieldErrors,
+  );
   process.exit(1);
 }
 
 export const config = {
   ...parsed.data,
-  WORKER_CAPABILITIES: parsed.data.WORKER_CAPABILITIES.split(",").map((c) => c.trim()),
+  WORKER_CAPABILITIES: parsed.data.WORKER_CAPABILITIES.split(",").map((c) =>
+    c.trim(),
+  ),
   SERVICE_NAME: "worker",
 } as const;
+
 
 
 ================================================
@@ -6086,7 +6126,9 @@ export class JobLifecycleService {
       const result = await tx.job.updateMany({
         where: {
           id: jobId,
-          status: { in: ["QUEUED", "RETRYING"] },
+          status: {
+            in: ["QUEUED", "RETRYING"]
+          },
         },
         data: {
           status: "RUNNING",
@@ -8069,4 +8111,69 @@ describe("BullMQ enqueue ids (regression: retries silently dropped)", () => {
     expect(waiting.filter((j) => j.id === id)).toHaveLength(1);
   });
 });
+
+
+================================================
+FILE: tests/integration/claim-race.test.ts
+================================================
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { randomUUID } from "node:crypto";
+
+// The worker's config module validates env at import time, so set defaults
+// before any worker module is loaded. Dynamic imports below enforce the order.
+process.env.DATABASE_URL ??=
+  "postgresql://jobplatform:jobplatform@localhost:5435/jobplatform?schema=public";
+process.env.REDIS_URL ??= "redis://:jobplatform@localhost:6381";
+process.env.WORKER_ID ??= "claim-test-worker";
+
+type PrismaModule =
+  typeof import("../../apps/worker/src/infrastructure/prisma.js");
+type LifecycleModule =
+  typeof import("../../apps/worker/src/services/job-lifecycle.service.js");
+
+describe("claim race (regression: one QUEUED job run by many workers)", () => {
+  let prisma: PrismaModule["prisma"];
+  let jobLifecycle: LifecycleModule["jobLifecycle"];
+  const jobId = randomUUID();
+
+  beforeAll(async () => {
+    ({ prisma } =
+      await import("../../apps/worker/src/infrastructure/prisma.js"));
+    ({ jobLifecycle } =
+      await import("../../apps/worker/src/services/job-lifecycle.service.js"));
+
+    await prisma.job.create({
+      data: {
+        id: jobId,
+        type: "SEND_EMAIL",
+        status: "QUEUED",
+        payload: {},
+        maxAttempts: 3,
+      },
+    });
+    console.log("beforeAll: done");
+  }, 30_000);
+
+  afterAll(async () => {
+    await prisma.$executeRaw`DELETE FROM outbox WHERE payload->>'jobId' = ${jobId}`;
+    await prisma.job.deleteMany({ where: { id: jobId } });
+    await prisma.$disconnect();
+  });
+
+  it("N concurrent claims produce exactly one winner", async () => {
+    const attempts = Array.from({ length: 20 }, () =>
+      jobLifecycle.claim(jobId),
+    );
+    const results = await Promise.all(attempts);
+
+    const winners = results.filter((r) => r !== null);
+    expect(winners).toHaveLength(1);
+
+    // The database agrees: one increment, one RUNNING row.
+    const row = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
+    expect(row.status).toBe("RUNNING");
+    expect(row.attempts).toBe(1);
+  });
+});
+
 

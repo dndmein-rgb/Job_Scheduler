@@ -21,7 +21,9 @@ export class JobLifecycleService {
       const result = await tx.job.updateMany({
         where: {
           id: jobId,
-          status: { in: ["QUEUED", "RETRYING"] },
+          status: {
+            in: ["QUEUED", "RETRYING"]
+          },
         },
         data: {
           status: "RUNNING",
