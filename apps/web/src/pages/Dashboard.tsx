@@ -63,7 +63,7 @@ function Card({
 export function Dashboard() {
   const stats = useQuery({
     queryKey: ["stats"],
-    queryFn: () => apiFetch<StatsResponse>("/admin/stats", { admin: true }),
+    queryFn: () => apiFetch<StatsResponse>("/admin/stats"),
     refetchInterval: 5000,
   });
 
@@ -75,14 +75,14 @@ export function Dashboard() {
 
   const queues = useQuery({
     queryKey: ["queues"],
-    queryFn: () => apiFetch<QueueResponse>("/admin/queues", { admin: true }),
+    queryFn: () => apiFetch<QueueResponse>("/admin/queues"),
     refetchInterval: 5000,
   });
 
   const outbox = useQuery({
     queryKey: ["outbox"],
     queryFn: () =>
-      apiFetch<OutboxResponse>("/admin/outbox-stats", { admin: true }),
+      apiFetch<OutboxResponse>("/admin/outbox-stats" ),
     refetchInterval: 5000,
   });
 

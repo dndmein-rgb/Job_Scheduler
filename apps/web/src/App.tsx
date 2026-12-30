@@ -1,5 +1,8 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import type { ReactNode } from "react";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { getToken, setUnauthorizedHandler } from "./api/client";
 import { Layout } from "./components/Layout";
+import { Login } from "./pages/Login";
 import { Dashboard } from "./pages/Dashboard";
 import { Jobs } from "./pages/Jobs";
 import { CreateJob } from "./pages/CreateJob";
@@ -9,11 +12,27 @@ import { Workers } from "./pages/Workers";
 import { Queues } from "./pages/Queues";
 import { System } from "./pages/System";
 
+// A 401 from any request sends the user back to login.
+setUnauthorizedHandler(() => {
+  window.location.assign("/login");
+});
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  return getToken() ? children : <Navigate to="/login" replace />;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route element={<Layout />}>
+        <Route path="login" element={<Login />} />
+        <Route
+          element={
+            <RequireAuth>
+              <Layout />
+            </RequireAuth>
+          }
+        >
           <Route index element={<Dashboard />} />
           <Route path="jobs" element={<Jobs />} />
           <Route path="jobs/new" element={<CreateJob />} />

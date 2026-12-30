@@ -20,8 +20,7 @@ export function DeadLetter() {
 
   const list = useQuery({
     queryKey: ["dead-jobs"],
-    queryFn: () =>
-      apiFetch<DeadJobsResponse>("/admin/dead-jobs?limit=50", { admin: true }),
+    queryFn: () => apiFetch<DeadJobsResponse>("/admin/dead-jobs?limit=50"),
     refetchInterval: 5000,
   });
 
@@ -77,7 +76,10 @@ export function DeadLetter() {
           <tbody>
             {items.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-slate-500">
+                <td
+                  colSpan={5}
+                  className="px-3 py-6 text-center text-slate-500"
+                >
                   No dead jobs
                 </td>
               </tr>

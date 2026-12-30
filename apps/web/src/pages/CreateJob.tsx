@@ -14,7 +14,6 @@ export function CreateJob() {
 
   const [type, setType] = useState("SEND_EMAIL");
   const [priority, setPriority] = useState("MEDIUM");
-  const [tenantId, setTenantId] = useState("");
   const [maxAttempts, setMaxAttempts] = useState(3);
   const [scheduledAt, setScheduledAt] = useState("");
   const [payloadText, setPayloadText] = useState(
@@ -37,7 +36,6 @@ export function CreateJob() {
         payload,
         maxAttempts,
       };
-      if (tenantId.trim()) body.tenantId = tenantId.trim();
       if (scheduledAt.trim()) {
         body.scheduledAt = new Date(scheduledAt).toISOString();
       }
@@ -101,16 +99,6 @@ export function CreateJob() {
         </label>
 
         <label className="block space-y-1 text-sm">
-          <span className="text-slate-400">Tenant ID (optional)</span>
-          <input
-            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            placeholder="tenant-1"
-          />
-        </label>
-
-        <label className="block space-y-1 text-sm">
           <span className="text-slate-400">Max attempts</span>
           <input
             type="number"
@@ -123,7 +111,9 @@ export function CreateJob() {
         </label>
 
         <label className="block space-y-1 text-sm">
-          <span className="text-slate-400">Scheduled at (optional, local time)</span>
+          <span className="text-slate-400">
+            Scheduled at (optional, local time)
+          </span>
           <input
             type="datetime-local"
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"

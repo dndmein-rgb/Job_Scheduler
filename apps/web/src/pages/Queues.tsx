@@ -14,14 +14,14 @@ type OutboxResponse = {
 export function Queues() {
   const queues = useQuery({
     queryKey: ["queues"],
-    queryFn: () => apiFetch<QueueResponse>("/admin/queues", { admin: true }),
+    queryFn: () => apiFetch<QueueResponse>("/admin/queues"),
     refetchInterval: 3000,
   });
 
   const outbox = useQuery({
     queryKey: ["outbox"],
     queryFn: () =>
-      apiFetch<OutboxResponse>("/admin/outbox-stats", { admin: true }),
+      apiFetch<OutboxResponse>("/admin/outbox-stats"),
     refetchInterval: 3000,
   });
 
