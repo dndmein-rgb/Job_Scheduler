@@ -23,7 +23,7 @@ export function createApp() {
   app.use(healthRoutes);
   app.use("/jobs", jobRoutes);
   app.use("/workers", workerRoutes);
-  app.use("/admin", adminRoutes);  // ← add
+  app.use("/admin", adminRoutes);  
 
   app.use((_req, res) => {
     res.status(404).json({

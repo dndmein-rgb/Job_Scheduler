@@ -88,8 +88,7 @@ export const createRateLimiter = ({
   return rateLimit(options);
 };
 
-/** Broad API shield (optional) */
-export const globalRateLimiter = createRateLimiter({
+const globalLimiter = createRateLimiter({
   windowMs: config.RATE_LIMIT_WINDOW_MS * 15,
   limit: config.RATE_LIMIT_MAX_GLOBAL * 10,
   prefix: "job-global",
@@ -98,6 +97,15 @@ export const globalRateLimiter = createRateLimiter({
     message: "Too many requests. Please try again later.",
   },
 });
+
+/** Honor RATE_LIMIT_ENABLED for the global shield too */
+export const globalRateLimiter: RequestHandler = (req, res, next) => {
+  if (!config.RATE_LIMIT_ENABLED) {
+    next();
+    return;
+  }
+  return globalLimiter(req, res, next);
+};
 
 /**
  * POST /jobs – key by tenantId if present, else IP.
