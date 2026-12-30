@@ -1,10 +1,11 @@
 import "dotenv/config";
 import { z } from "zod";
+import os from "node:os"
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   LOG_LEVEL: z.string().default("info"),
-  WORKER_ID: z.string().default(`worker-${process.pid}`),
+  WORKER_ID: z.string().default(`worker-${os.hostname}`),
   WORKER_CAPABILITIES: z.string().default("SEND_EMAIL"),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().default("redis://:jobplatform@localhost:6381"),

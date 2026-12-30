@@ -48,6 +48,7 @@ Directory structure:
     │   │       │   │   ├── job.interface.ts
     │   │       │   │   ├── job.repository.ts
     │   │       │   │   ├── job.route.ts
+    │   │       │   │   ├── job.schema.test.ts
     │   │       │   │   ├── job.schema.ts
     │   │       │   │   ├── job.service.ts
     │   │       │   │   ├── job.state-machine.ts
@@ -77,6 +78,7 @@ Directory structure:
     │   │       │   ├── prisma.ts
     │   │       │   └── redis.ts
     │   │       └── services/
+    │   │           ├── reaper.service.test.ts
     │   │           └── reaper.service.ts
     │   ├── scheduler/
     │   │   ├── package.json
@@ -92,6 +94,7 @@ Directory structure:
     │   │       │   ├── prisma.ts
     │   │       │   └── redis.ts
     │   │       └── services/
+    │   │           ├── scheduler.service.test.ts
     │   │           └── scheduler.service.ts
     │   ├── web/
     │   │   ├── README.md
@@ -139,54 +142,60 @@ Directory structure:
     │           │   └── send-email.processor.ts
     │           └── services/
     │               ├── job-lifecycle.service.ts
+    │               ├── job-routing.test.ts
+    │               ├── job-routing.ts
     │               ├── lease-heartbeat.ts
     │               ├── state-machine.ts
     │               └── worker-registry.service.ts
-    └── packages/
-        ├── database/
-        │   ├── package.json
-        │   ├── prisma.config.ts
-        │   ├── tsconfig.json
-        │   ├── .env.example
-        │   ├── prisma/
-        │   │   ├── schema.prisma
-        │   │   └── migrations/
-        │   │       ├── migration_lock.toml
-        │   │       └── 20261012054651_init/
-        │   │           └── migration.sql
-        │   └── src/
-        │       ├── client.ts
-        │       └── index.ts
-        ├── shared-events/
-        │   ├── package.json
-        │   ├── tsconfig.json
-        │   └── src/
-        │       ├── index.ts
-        │       └── events/
-        │           ├── job.ts
-        │           └── worker.ts
-        ├── shared-kafka/
-        │   ├── package.json
-        │   ├── tsconfig.json
-        │   └── src/
-        │       ├── client.ts
-        │       ├── consumer.ts
-        │       ├── index.ts
-        │       ├── producer.ts
-        │       └── topics.ts
-        ├── shared-types/
-        │   ├── package.json
-        │   ├── tsconfig.json
-        │   └── src/
-        │       └── index.ts
-        └── shared-utils/
-            ├── package.json
-            ├── tsconfig.json
-            └── src/
-                ├── asyncHandler.ts
-                ├── errors.ts
-                ├── index.ts
-                └── priority.ts
+    ├── packages/
+    │   ├── database/
+    │   │   ├── package.json
+    │   │   ├── prisma.config.ts
+    │   │   ├── tsconfig.json
+    │   │   ├── .env.example
+    │   │   ├── prisma/
+    │   │   │   ├── schema.prisma
+    │   │   │   └── migrations/
+    │   │   │       ├── migration_lock.toml
+    │   │   │       └── 20261012054651_init/
+    │   │   │           └── migration.sql
+    │   │   └── src/
+    │   │       ├── client.ts
+    │   │       └── index.ts
+    │   ├── shared-events/
+    │   │   ├── package.json
+    │   │   ├── tsconfig.json
+    │   │   └── src/
+    │   │       ├── index.ts
+    │   │       └── events/
+    │   │           ├── job.ts
+    │   │           └── worker.ts
+    │   ├── shared-kafka/
+    │   │   ├── package.json
+    │   │   ├── tsconfig.json
+    │   │   └── src/
+    │   │       ├── client.ts
+    │   │       ├── consumer.ts
+    │   │       ├── index.ts
+    │   │       ├── producer.ts
+    │   │       └── topics.ts
+    │   ├── shared-types/
+    │   │   ├── package.json
+    │   │   ├── tsconfig.json
+    │   │   └── src/
+    │   │       └── index.ts
+    │   └── shared-utils/
+    │       ├── package.json
+    │       ├── tsconfig.json
+    │       └── src/
+    │           ├── asyncHandler.ts
+    │           ├── errors.ts
+    │           ├── index.ts
+    │           ├── priority.ts
+    │           └── queue-id.ts
+    └── tests/
+        └── integration/
+            └── bullmq-enqueue.test.ts
 
 ================================================
 FILE: docker-compose.yml
@@ -519,11 +528,11 @@ FILE: package.json
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
+    "build:packages": "npm run build -w @job-platform/shared-types && npm run build -w @job-platform/shared-events && npm run build -w @job-platform/shared-kafka && npm run build -w @job-platform/shared-utils && npm run build -w @job-platform/database",
     "dev:job-service": "npm run dev -w @job-platform/job-service",
     "dev:worker": "npm run dev -w @job-platform/worker",
     "dev:scheduler": "npm run dev -w @job-platform/scheduler",
     "dev:reaper": "npm run dev -w @job-platform/reaper",
-    "build:packages": "npm run build -w @job-platform/shared-types && npm run build -w @job-platform/shared-events && npm run build -w @job-platform/shared-kafka && npm run build -w @job-platform/shared-utils && npm run build -w @job-platform/database",
     "db:generate": "npm run generate -w @job-platform/database",
     "db:migrate": "npm run migrate -w @job-platform/database",
     "db:studio": "npm run studio -w @job-platform/database",
@@ -531,6 +540,7 @@ FILE: package.json
     "docker:down": "docker compose down",
     "docker:logs": "docker compose logs -f",
     "lint": "npm run lint --workspaces --if-present",
+    "test": "vitest run",
     "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/*/dist packages/*/dist"
   },
   "engines": {
@@ -538,7 +548,11 @@ FILE: package.json
   },
   "license": "MIT",
   "devDependencies": {
-    "prisma": "^7.10.0"
+    "bullmq": "^5.25.5",
+    "ioredis": "^5.4.1",
+    "prettier": "^3.10.3",
+    "prisma": "^7.10.0",
+    "vitest": "^3.2.4"
   }
 }
 
@@ -928,6 +942,7 @@ import { logger } from "../config/logger.js";
 import {
   DomainPriority,
   mapPriorityToBullmq,
+  buildQueueJobId
 } from "@job-platform/shared-utils";
 
 export const JOB_QUEUE_NAME = "jobs";
@@ -950,18 +965,26 @@ jobQueue.on("error", (err) => {
   logger.error("BullMQ queue error", { err });
 });
 
+export type EnqueueOptions = {
+  /** DB row version (e.g. updatedAt ms). Same version => same BullMQ job. Omit for a fresh enqueue. */
+    stateVersion?: number;
+    /** Delay before workers can see the job. */
+    delayMs?: number;
+}
+
 export async function enqueueJob(
   jobId: string,
   priority?: DomainPriority,
+  opts: EnqueueOptions={} 
 ): Promise<void> {
   const bullPriority = mapPriorityToBullmq(priority);
   await jobQueue.add(
     JOB_PROCESS_NAME,
     { jobId },
     {
-      // stable id â†’ at-most-once enqueue for same jobId (BullMQ dedupe by jobId)
-      jobId,
+      jobId:buildQueueJobId(jobId,opts.stateVersion),
       priority: bullPriority,
+      delay:opts.delayMs
     },
   );
   logger.info("Enqueued job to BullMQ", {
@@ -2469,13 +2492,32 @@ export default router;
 
 
 ================================================
+FILE: apps/job-service/src/modules/job/job.schema.test.ts
+================================================
+import { describe, it, expect } from "vitest";
+import { createJobBodySchema } from "./job.schema.js";
+
+describe("createJobBodySchema (regression: unsupported job types accepted)", () => {
+  it("rejects a type with no processor", () => {
+    const result = createJobBodySchema.safeParse({ type: "CLEANUP", payload: {} });
+    expect(result.success).toBe(false);
+  });
+
+  it("accepts a supported type", () => {
+    const result = createJobBodySchema.safeParse({ type: "SEND_EMAIL", payload: {} });
+    expect(result.success).toBe(true);
+  });
+});
+
+
+================================================
 FILE: apps/job-service/src/modules/job/job.schema.ts
 ================================================
-import { JobPriority, JobStatus } from "@job-platform/shared-types";
+import { JobPriority, JobStatus,SUPPORTED_JOB_TYPES } from "@job-platform/shared-types";
 import { z } from "zod";
 
 export const createJobBodySchema = z.object({
-  type: z.string().min(1).max(128),
+  type: z.enum(SUPPORTED_JOB_TYPES),
   payload: z.record(z.unknown()).default({}),
   priority: z.nativeEnum(JobPriority).optional(),
   maxAttempts: z.number().int().min(1).max(25).optional(),
@@ -3130,7 +3172,9 @@ import "dotenv/config";
 import { z } from "zod";
 
 const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+  NODE_ENV: z
+    .enum(["development", "production", "test"])
+    .default("development"),
   LOG_LEVEL: z.string().default("info"),
   REAPER_POLL_INTERVAL_MS: z.coerce.number().default(5000),
   LEASE_GRACE_MS: z.coerce.number().default(2000),
@@ -3139,12 +3183,16 @@ const envSchema = z.object({
   KAFKA_BROKER: z.string().default("localhost:9096"),
   KAFKA_CLIENT_ID: z.string().default("reaper"),
   WORKER_STALE_MS: z.coerce.number().default(30_000),
+  STRANDED_QUEUED_AGE_MS: z.coerce.number().default(60_000),
 });
 
 const parsed = envSchema.safeParse(process.env);
 
 if (!parsed.success) {
-  console.error("Invalid environment variables:", parsed.error.flatten().fieldErrors);
+  console.error(
+    "Invalid environment variables:",
+    parsed.error.flatten().fieldErrors,
+  );
   process.exit(1);
 }
 
@@ -3152,6 +3200,7 @@ export const config = {
   ...parsed.data,
   SERVICE_NAME: "reaper",
 } as const;
+
 
 
 ================================================
@@ -3248,7 +3297,11 @@ FILE: apps/reaper/src/infrastructure/bullmq.ts
 import { Queue } from "bullmq";
 import { redis } from "./redis.js";
 import { logger } from "../config/logger.js";
-import { DomainPriority, mapPriorityToBullmq } from "@job-platform/shared-utils";
+import {
+  buildQueueJobId,
+  DomainPriority,
+  mapPriorityToBullmq,
+} from "@job-platform/shared-utils";
 
 export const JOB_QUEUE_NAME = "jobs";
 export const JOB_PROCESS_NAME = "process";
@@ -3263,18 +3316,23 @@ export const jobQueue = new Queue<QueueJobData>(JOB_QUEUE_NAME, {
     attempts: 1,
   },
 });
-
+export type EnqueueOptions = {
+  /** DB row version (e.g. updatedAt ms). Same version => same BullMQ job. Omit for a fresh enqueue. */
+  stateVersion?: number;
+  /** Delay before workers can see the job. */
+  delayMs?: number;
+};
 export async function enqueueJob(
   jobId: string,
   priority?: DomainPriority,
+  opts: EnqueueOptions = {},
 ): Promise<void> {
   const bullPriority = mapPriorityToBullmq(priority);
   await jobQueue.add(
     JOB_PROCESS_NAME,
     { jobId },
     {
-      // stable id â†’ at-most-once enqueue for same jobId (BullMQ dedupe by jobId)
-      jobId,
+      jobId: buildQueueJobId(jobId, opts.stateVersion),
       priority: bullPriority,
     },
   );
@@ -3284,6 +3342,7 @@ export async function enqueueJob(
     bullPriority,
   });
 }
+
 
 
 ================================================
@@ -3330,10 +3389,80 @@ export { redis };
 
 
 ================================================
+FILE: apps/reaper/src/services/reaper.service.test.ts
+================================================
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const { findMany, enqueueJobMock } = vi.hoisted(() => ({
+  findMany: vi.fn(),
+  enqueueJobMock: vi.fn(async () => undefined),
+}));
+
+vi.mock("../config/index.js", () => ({
+  config: {
+    LEASE_GRACE_MS: 2000,
+    WORKER_STALE_MS: 30_000,
+    STRANDED_QUEUED_AGE_MS: 60_000,
+  },
+}));
+vi.mock("../config/logger.js", () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+vi.mock("../infrastructure/prisma.js", () => ({
+  prisma: { job: { findMany } },
+}));
+vi.mock("../infrastructure/bullmq.js", () => ({
+  enqueueJob: enqueueJobMock,
+}));
+
+import { ReaperService } from "./reaper.service.js";
+
+describe("reenqueueStrandedQueued (regression: QUEUED rows never re-enqueued)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("re-enqueues stale QUEUED rows keyed by their state version", async () => {
+    const updatedAt = new Date("2026-01-01T00:00:00Z");
+    findMany.mockResolvedValue([{ id: "job-1", priority: "HIGH", updatedAt }]);
+
+    const count = await new ReaperService().reenqueueStrandedQueued();
+
+    expect(count).toBe(1);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: "QUEUED" }),
+      }),
+    );
+    expect(enqueueJobMock).toHaveBeenCalledWith("job-1", "HIGH", {
+      stateVersion: updatedAt.getTime(),
+    });
+  });
+
+  it("keeps sweeping when one enqueue fails", async () => {
+    const updatedAt = new Date("2026-01-01T00:00:00Z");
+    findMany.mockResolvedValue([
+      { id: "job-1", priority: "LOW", updatedAt },
+      { id: "job-2", priority: "LOW", updatedAt },
+    ]);
+    enqueueJobMock
+      .mockRejectedValueOnce(new Error("redis down"))
+      .mockResolvedValueOnce(undefined);
+
+    const count = await new ReaperService().reenqueueStrandedQueued();
+
+    expect(count).toBe(1);
+    expect(enqueueJobMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+================================================
 FILE: apps/reaper/src/services/reaper.service.ts
 ================================================
 import { generateId } from "@job-platform/shared-utils";
-import { JOB_EVENT_TYPES, WORKER_EVENT_TYPES } from "@job-platform/shared-events";
+import {
+  JOB_EVENT_TYPES,
+  WORKER_EVENT_TYPES,
+} from "@job-platform/shared-events";
 import { TOPICS } from "@job-platform/shared-kafka";
 import { prisma } from "../infrastructure/prisma.js";
 import { enqueueJob } from "../infrastructure/bullmq.js";
@@ -3351,12 +3480,53 @@ import { logger } from "../config/logger.js";
  * We clear the lease and re-enqueue so another worker can claim it.
  */
 export class ReaperService {
+  async tick(): Promise<{
+    jobsRecovered: number;
+    workersMarkedOffline: number;
+    strandedReenqueued: number;
+  }> {
+    const jobsRecovered = await this.reapExpiredLeases();
+    const workersMarkedOffline = await this.markStaleWorkersOffline();
+    const strandedReenqueued = await this.reenqueueStrandedQueued();
+    return { jobsRecovered, workersMarkedOffline, strandedReenqueued };
+  }
+  /**
+   * Re-enqueue QUEUED rows untouched past a grace period. Covers the case where
+   * the DB commit succeeded but the BullMQ add failed.
+   * Cost note: a long backlog gets re-added each tick; BullMQ dedupes those
+   * (same stateVersion), so this is cheap but not free. A (status, updatedAt)
+   * index would make the sweep cheaper; add it with a migration later.
+   */
+  async reenqueueStrandedQueued(): Promise<number> {
+    const cutoff = new Date(Date.now() - config.STRANDED_QUEUED_AGE_MS);
 
-  async tick(): Promise<{ jobsRecovered: number; workersMarkedOffline: number }> {
-      const jobsRecovered = await this.reapExpiredLeases();
-      const workersMarkedOffline = await this.markStaleWorkersOffline();
-      return { jobsRecovered, workersMarkedOffline };
+    const stranded = await prisma.job.findMany({
+      where: { status: "QUEUED", updatedAt: { lt: cutoff } },
+      take: 100,
+      orderBy: { updatedAt: "asc" },
+    });
+
+    let count = 0;
+    for (const job of stranded) {
+      try {
+        await enqueueJob(job.id, job.priority, {
+          stateVersion: job.updatedAt.getTime(),
+        });
+        count += 1;
+      } catch (err) {
+        logger.error("Reaper: failed to re-enqueue stranded job", {
+          jobId: job.id,
+          err,
+        });
+      }
     }
+
+    if (count > 0) {
+      logger.warn("Re-enqueued stranded QUEUED jobs", { count });
+    }
+    return count;
+  }
+
   private async reapExpiredLeases(): Promise<number> {
     const cutoff = new Date(Date.now() - config.LEASE_GRACE_MS);
 
@@ -3428,7 +3598,7 @@ export class ReaperService {
         }
         // Re-enqueue after the DB commit (same pattern as job-service create).
         try {
-          await enqueueJob(job.id,job.priority);
+          await enqueueJob(job.id, job.priority);
         } catch (err) {
           logger.error(
             "Reaper: DB recovered but enqueue failed (job is QUEUED)",
@@ -3453,83 +3623,82 @@ export class ReaperService {
     return recovered;
   }
   /**
-     * ONLINE workers whose heartbeat is older than WORKER_STALE_MS â†’ OFFLINE.
-     * Why? Crash / kill -9 never runs markOffline(); the table would lie forever.
-     */
-    private async markStaleWorkersOffline(): Promise<number> {
-      const cutoff = new Date(Date.now() - config.WORKER_STALE_MS);
-  
-      const stale = await prisma.worker.findMany({
-        where: {
-          status: "ONLINE",
-          lastHeartbeatAt: { lt: cutoff },
-        },
-        take: 50,
-        orderBy: { lastHeartbeatAt: "asc" },
-      });
-  
-      if (stale.length === 0) return 0;
-  
-      let marked = 0;
-  
-      for (const w of stale) {
-        try {
-          const eventId = generateId();
-          const didMark = await prisma.$transaction(async (tx) => {
-            const updated = await tx.worker.updateMany({
-              where: {
-                id: w.id,
-                status: "ONLINE",
-                lastHeartbeatAt: { lt: cutoff },
-              },
-              data: {
-                status: "OFFLINE",
-              },
-            });
-  
-            if (updated.count === 0) return false;
-  
-            await tx.outbox.create({
-              data: {
-                id: generateId(),
+   * ONLINE workers whose heartbeat is older than WORKER_STALE_MS â†’ OFFLINE.
+   * Why? Crash / kill -9 never runs markOffline(); the table would lie forever.
+   */
+  private async markStaleWorkersOffline(): Promise<number> {
+    const cutoff = new Date(Date.now() - config.WORKER_STALE_MS);
+
+    const stale = await prisma.worker.findMany({
+      where: {
+        status: "ONLINE",
+        lastHeartbeatAt: { lt: cutoff },
+      },
+      take: 50,
+      orderBy: { lastHeartbeatAt: "asc" },
+    });
+
+    if (stale.length === 0) return 0;
+
+    let marked = 0;
+
+    for (const w of stale) {
+      try {
+        const eventId = generateId();
+        const didMark = await prisma.$transaction(async (tx) => {
+          const updated = await tx.worker.updateMany({
+            where: {
+              id: w.id,
+              status: "ONLINE",
+              lastHeartbeatAt: { lt: cutoff },
+            },
+            data: {
+              status: "OFFLINE",
+            },
+          });
+
+          if (updated.count === 0) return false;
+
+          await tx.outbox.create({
+            data: {
+              id: generateId(),
+              eventId,
+              eventType: WORKER_EVENT_TYPES.OFFLINE,
+              topic: TOPICS.WORKER_EVENTS,
+              payload: {
                 eventId,
                 eventType: WORKER_EVENT_TYPES.OFFLINE,
-                topic: TOPICS.WORKER_EVENTS,
+                occurredAt: new Date().toISOString(),
+                workerId: w.id,
                 payload: {
-                  eventId,
-                  eventType: WORKER_EVENT_TYPES.OFFLINE,
-                  occurredAt: new Date().toISOString(),
-                  workerId: w.id,
-                  payload: {
-                    reason: "stale_heartbeat",
-                    lastHeartbeatAt: w.lastHeartbeatAt.toISOString(),
-                  },
+                  reason: "stale_heartbeat",
+                  lastHeartbeatAt: w.lastHeartbeatAt.toISOString(),
                 },
               },
-            });
-  
-            return true;
+            },
           });
-  
-          if (didMark) {
-            marked += 1;
-            logger.warn("Worker marked offline (stale heartbeat)", {
-              workerId: w.id,
-              lastHeartbeatAt: w.lastHeartbeatAt.toISOString(),
-            });
-          }
-        } catch (err) {
-          logger.error("Failed to mark stale worker offline", {
+
+          return true;
+        });
+
+        if (didMark) {
+          marked += 1;
+          logger.warn("Worker marked offline (stale heartbeat)", {
             workerId: w.id,
-            err,
+            lastHeartbeatAt: w.lastHeartbeatAt.toISOString(),
           });
         }
+      } catch (err) {
+        logger.error("Failed to mark stale worker offline", {
+          workerId: w.id,
+          err,
+        });
       }
-  
-      return marked;
     }
-}
 
+    return marked;
+  }
+}
 
 export const reaperService = new ReaperService();
 
@@ -3773,7 +3942,11 @@ FILE: apps/scheduler/src/infrastructure/bullmq.ts
 import { Queue } from "bullmq";
 import { redis } from "./redis.js";
 import { logger } from "../config/logger.js";
-import { DomainPriority, mapPriorityToBullmq } from "@job-platform/shared-utils";
+import {
+  buildQueueJobId,
+  DomainPriority,
+  mapPriorityToBullmq,
+} from "@job-platform/shared-utils";
 
 export const JOB_QUEUE_NAME = "jobs";
 export const JOB_PROCESS_NAME = "process";
@@ -3789,17 +3962,23 @@ export const jobQueue = new Queue<QueueJobData>(JOB_QUEUE_NAME, {
   },
 });
 
+export type EnqueueOptions = {
+  /** DB row version (e.g. updatedAt ms). Same version => same BullMQ job. Omit for a fresh enqueue. */
+  stateVersion?: number;
+  /** Delay before workers can see the job. */
+  delayMs?: number;
+};
 export async function enqueueJob(
   jobId: string,
   priority?: DomainPriority,
+  opts: EnqueueOptions = {},
 ): Promise<void> {
   const bullPriority = mapPriorityToBullmq(priority);
   await jobQueue.add(
     JOB_PROCESS_NAME,
     { jobId },
     {
-      // stable id â†’ at-most-once enqueue for same jobId (BullMQ dedupe by jobId)
-      jobId,
+      jobId: buildQueueJobId(jobId, opts.stateVersion),
       priority: bullPriority,
     },
   );
@@ -3809,6 +3988,7 @@ export async function enqueueJob(
     bullPriority,
   });
 }
+
 
 
 ================================================
@@ -3852,6 +4032,56 @@ redis.on("ready", () => logger.info("Redis client is ready"));
 redis.on("error", (err) => logger.error("Redis connection error", { err }));
 
 export { redis };
+
+
+================================================
+FILE: apps/scheduler/src/services/scheduler.service.test.ts
+================================================
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const { findMany, enqueueJobMock, tx, transactionMock } = vi.hoisted(() => {
+  const tx = {
+    job: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    outbox: { create: vi.fn(async () => ({})) },
+  };
+  return {
+    findMany: vi.fn(),
+    enqueueJobMock: vi.fn(async () => undefined),
+    tx,
+    transactionMock: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
+  };
+});
+
+vi.mock("../infrastructure/prisma.js", () => ({
+  prisma: { job: { findMany }, $transaction: transactionMock },
+}));
+vi.mock("../infrastructure/bullmq.js", () => ({ enqueueJob: enqueueJobMock }));
+vi.mock("../config/logger.js", () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+import { SchedulerService } from "./scheduler.service.js";
+
+describe("SchedulerService.tick (regression: priority dropped on promotion)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("passes the job's priority when re-enqueuing a promoted job", async () => {
+    findMany.mockResolvedValue([
+      {
+        id: "job-1",
+        type: "SEND_EMAIL",
+        priority: "HIGH",
+        tenantId: null,
+        scheduledAt: new Date("2026-01-01T00:00:00Z"),
+      },
+    ]);
+
+    const promoted = await new SchedulerService().tick();
+
+    expect(promoted).toBe(1);
+    expect(enqueueJobMock).toHaveBeenCalledWith("job-1", "HIGH");
+  });
+});
 
 
 ================================================
@@ -3938,7 +4168,7 @@ export class SchedulerService {
         }
 
         try {
-          await enqueueJob(job.id);
+          await enqueueJob(job.id,job.priority);
         } catch (err) {
           logger.error(
             "Scheduler: DB promoted but enqueue failed (job is QUEUED)",
@@ -4753,9 +4983,6 @@ export function CreateJob() {
             onChange={(e) => setType(e.target.value)}
           >
             <option value="SEND_EMAIL">SEND_EMAIL</option>
-            <option value="GENERATE_REPORT">GENERATE_REPORT</option>
-            <option value="PROCESS_WEBHOOK">PROCESS_WEBHOOK</option>
-            <option value="CLEANUP">CLEANUP</option>
           </select>
         </label>
 
@@ -5472,9 +5699,10 @@ import { logger } from "./config/logger.js";
 import { redis } from "./infrastructure/redis.js";
 import { prisma } from "./infrastructure/prisma.js";
 import { jobLifecycle } from "./services/job-lifecycle.service.js";
-import { getProcessor } from "./processors/index.js";
+import { getProcessor, hasProcessor } from "./processors/index.js";
 import { startLeaseHeartbeat } from "./services/lease-heartbeat.js";
 import { workerRegistry } from "./services/worker-registry.service.js";
+import { routeClaimedJob } from "./services/job-routing.js";
 
 const JOB_QUEUE_NAME = "jobs";
 
@@ -5496,6 +5724,12 @@ async function main() {
       const t0 = Date.now();
 
       const claimed = await jobLifecycle.claim(jobId);
+      if (!claimed) {
+        // Duplicate or stale queue message: the DB says this job is not ours to run.
+        logger.debug("Queue message skipped â€“ job not claimable", { jobId });
+        return;
+      }
+
       const stopHeartbeat = startLeaseHeartbeat(jobId);
 
       try {
@@ -5509,11 +5743,18 @@ async function main() {
           return;
         }
 
-        if (!workerRegistry.canProcess(claimed.type)) {
-          await jobLifecycle.releaseToQueue(
-            jobId,
-            `worker ${config.WORKER_ID} lacks capability ${claimed.type}`,
-          );
+        const decision = routeClaimedJob({
+          type: claimed.type,
+          hasProcessor: hasProcessor(claimed.type),
+          canProcess: workerRegistry.canProcess(claimed.type),
+        });
+
+        if (decision.action === "fail") {
+          await jobLifecycle.failPermanently(jobId, decision.reason);
+          return;
+        }
+        if (decision.action === "release") {
+          await jobLifecycle.releaseToQueue(jobId, decision.reason, decision.delayMs);
           return;
         }
 
@@ -5681,32 +5922,42 @@ FILE: apps/worker/src/infrastructure/bullmq.ts
 import { Queue } from "bullmq";
 import { redis } from "./redis.js";
 import { logger } from "../config/logger.js";
-import { DomainPriority, mapPriorityToBullmq } from "@job-platform/shared-utils";
+import {
+  buildQueueJobId,
+  DomainPriority,
+  mapPriorityToBullmq,
+} from "@job-platform/shared-utils";
 
 export const JOB_QUEUE_NAME = "jobs";
-export const JOB_PROCESS_NAME = "process"
-export type QueueJobData = { jobId: string }
+export const JOB_PROCESS_NAME = "process";
+export type QueueJobData = { jobId: string };
 
 const jobQueue = new Queue<QueueJobData>(JOB_QUEUE_NAME, {
   connection: redis,
   defaultJobOptions: {
     removeOnComplete: { count: 1000 },
-        removeOnFail: { count: 5000 },
-        attempts: 1,
-  }
-})
+    removeOnFail: { count: 5000 },
+    attempts: 1,
+  },
+});
 
+export type EnqueueOptions = {
+  /** DB row version (e.g. updatedAt ms). Same version => same BullMQ job. Omit for a fresh enqueue. */
+  stateVersion?: number;
+  /** Delay before workers can see the job. */
+  delayMs?: number;
+};
 export async function enqueueJob(
   jobId: string,
   priority?: DomainPriority,
+  opts: EnqueueOptions = {},
 ): Promise<void> {
   const bullPriority = mapPriorityToBullmq(priority);
   await jobQueue.add(
     JOB_PROCESS_NAME,
     { jobId },
     {
-      // stable id â†’ at-most-once enqueue for same jobId (BullMQ dedupe by jobId)
-      jobId,
+      jobId: buildQueueJobId(jobId, opts.stateVersion),
       priority: bullPriority,
     },
   );
@@ -5716,6 +5967,7 @@ export async function enqueueJob(
     bullPriority,
   });
 }
+
 
 
 ================================================
@@ -5772,12 +6024,15 @@ const registry: Record<string, Processor> = {
   SEND_EMAIL: sendEmailProcessor,
 };
 
+export function hasProcessor(type: string): boolean {
+  return Object.hasOwn(registry, type);
+}
+
 export function getProcessor(type: string): Processor {
-  const p = registry[type];
-  if (!p) {
+  if (!hasProcessor(type)) {
     throw new Error(`No processor registered for job type: ${type}`);
   }
-  return p;
+  return registry[type]!;
 }
 
 
@@ -5888,7 +6143,7 @@ export class JobLifecycleService {
         jobId,
         status: current.status,
       });
-      throw new Error(`Job not claimable: ${current.status}`);
+      return null;
     }
 
     return {
@@ -6241,10 +6496,53 @@ export class JobLifecycleService {
   }
 
   /**
+   * Terminal failure that must not consume retries (e.g. no processor exists).
+   * RUNNING (owned by this worker) -> DEAD in one transaction, with a DEAD outbox event.
+   */
+  async failPermanently(jobId: string, reason: string): Promise<void> {
+    const eventId = generateId();
+
+    const dead = await prisma.$transaction(async (tx) => {
+      const updated = await tx.job.updateMany({
+        where: { id: jobId, status: "RUNNING", leaseOwner: config.WORKER_ID },
+        data: { status: "DEAD", error: reason, leaseOwner: null, leaseExpiresAt: null },
+      });
+      if (updated.count === 0) return null;
+
+      const job = await tx.job.findUniqueOrThrow({ where: { id: jobId } });
+
+      await tx.outbox.create({
+        data: {
+          id: generateId(),
+          eventId,
+          eventType: JOB_EVENT_TYPES.DEAD,
+          topic: TOPICS.JOB_EVENTS,
+          payload: {
+            eventId,
+            eventType: JOB_EVENT_TYPES.DEAD,
+            occurredAt: new Date().toISOString(),
+            jobId,
+            jobType: job.type,
+            tenantId: job.tenantId,
+            payload: { attempts: job.attempts, lastError: reason },
+          },
+        },
+      });
+      return job;
+    });
+
+    if (!dead) {
+      logger.warn("failPermanently skipped â€“ not owned RUNNING", { jobId });
+      return;
+    }
+    logger.error("Job dead â€“ permanent failure", { jobId, reason });
+  }
+
+  /**
    * Worker cannot run this type: put back to QUEUED and re-enqueue.
    * Does not count as a failure / attempt.
    */
-  async releaseToQueue(jobId: string, reason: string): Promise<void> {
+    async releaseToQueue(jobId: string, reason: string, delayMs = 0): Promise<void> {
     const eventId = generateId();
   
     const released = await prisma.$transaction(async (tx) => {
@@ -6306,7 +6604,7 @@ export class JobLifecycleService {
     }
   
     try {
-      await enqueueJob(jobId,released.priority);
+      await enqueueJob(jobId,released.priority,{delayMs});
     } catch (err) {
       logger.error("releaseToQueue: DB QUEUED but enqueue failed", { jobId, err });
     }
@@ -6317,6 +6615,68 @@ export class JobLifecycleService {
 
 export const jobLifecycle = new JobLifecycleService();
 
+
+
+================================================
+FILE: apps/worker/src/services/job-routing.test.ts
+================================================
+import { describe, it, expect } from "vitest";
+import { routeClaimedJob, UNROUTABLE_RELEASE_DELAY_MS } from "./job-routing.js";
+
+describe("routeClaimedJob (regression: unsupported-type hot loop)", () => {
+  it("fails permanently when no processor exists, never releases", () => {
+    const d = routeClaimedJob({ type: "CLEANUP", hasProcessor: false, canProcess: false });
+    expect(d.action).toBe("fail");
+  });
+
+  it("delays re-release when the processor exists but this worker lacks the capability", () => {
+    const d = routeClaimedJob({ type: "SEND_EMAIL", hasProcessor: true, canProcess: false });
+    if (d.action !== "release") throw new Error(`expected release, got ${d.action}`);
+    expect(d.delayMs).toBe(UNROUTABLE_RELEASE_DELAY_MS);
+    expect(d.delayMs).toBeGreaterThan(0);
+  });
+
+  it("processes when processor and capability both exist", () => {
+    const d = routeClaimedJob({ type: "SEND_EMAIL", hasProcessor: true, canProcess: true });
+    expect(d.action).toBe("process");
+  });
+});
+
+
+================================================
+FILE: apps/worker/src/services/job-routing.ts
+================================================
+export const UNROUTABLE_RELEASE_DELAY_MS = 5_000;
+
+export type RouteDecision =
+  | { action: "process" }
+  | { action: "release"; delayMs: number; reason: string }
+  | { action: "fail"; reason: string };
+
+/**
+ * Decide what a worker does with a claimed job.
+ * - No processor anywhere in the codebase: a code/config bug, so fail permanently.
+ *   Retrying cannot help, and releasing would loop forever.
+ * - Processor exists but this worker lacks the capability: release with a delay,
+ *   so another worker can take it without a hot loop.
+ */
+export function routeClaimedJob(input: {
+  type: string;
+  hasProcessor: boolean;
+  canProcess: boolean;
+}): RouteDecision {
+  if (!input.hasProcessor) {
+    return { action: "fail", reason: `No processor exists for job type ${input.type}` };
+  }
+  if (!input.canProcess) {
+    return {
+      action: "release",
+      delayMs: UNROUTABLE_RELEASE_DELAY_MS,
+      reason: `Worker lacks capability ${input.type}`,
+    };
+  }
+  return { action: "process" };
+}
 
 
 ================================================
@@ -7363,6 +7723,9 @@ export enum JobType{
     CLEANUP = "CLEANUP",
 }
 
+/** Types with a registered processor. Keep in sync with apps/worker/src/processors. */
+export const SUPPORTED_JOB_TYPES = [JobType.SEND_EMAIL] as const;
+
 export interface JobPayload{
   [key:string]:unknown
 }
@@ -7579,6 +7942,7 @@ export {
 
 import { v4 as uuidv4 } from "uuid";
 import type { Uuid } from "@job-platform/shared-types";
+export * from "./queue-id.js";
 
 export function generateId(): Uuid {
   return uuidv4() as Uuid;
@@ -7616,4 +7980,93 @@ export function mapPriorityToBullmq(priority?: DomainPriority | null): number {
   if (!priority) return DEFAULT_BULLMQ_PRIORITY;
   return PRIORITY_MAP[priority] ?? DEFAULT_BULLMQ_PRIORITY;
 }
+
+
+================================================
+FILE: packages/shared-utils/src/queue-id.ts
+================================================
+import { randomUUID } from "node:crypto";
+
+/**
+ * BullMQ dedupes on jobId while the job record exists in Redis.
+ * - No version: a fresh id per enqueue, so a retry is never dropped.
+ * - With version (e.g. updatedAt ms): the same DB state always maps to the
+ *   same BullMQ id, so repeated re-enqueues of one state collapse into one job.
+ * Colons are avoided because BullMQ rejects custom ids containing ':'.
+ */
+export function buildQueueJobId(jobId: string, version?: number): string {
+  return `${jobId}__${version ?? randomUUID()}`;
+}
+
+
+================================================
+FILE: tests/integration/bullmq-enqueue.test.ts
+================================================
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { Queue, Worker } from "bullmq";
+import IORedis from "ioredis";
+import { randomUUID } from "node:crypto";
+import { buildQueueJobId } from "@job-platform/shared-utils";
+
+const REDIS_URL = process.env.REDIS_URL ?? "redis://:jobplatform@localhost:6381";
+
+async function waitFor(cond: () => boolean, timeoutMs = 5000): Promise<void> {
+  const start = Date.now();
+  while (!cond()) {
+    if (Date.now() - start > timeoutMs) throw new Error("waitFor timed out");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+describe("BullMQ enqueue ids (regression: retries silently dropped)", () => {
+  const queueName = `it-${randomUUID()}`;
+  let connection: IORedis;
+  let queue: Queue<{ jobId: string }>;
+
+  beforeAll(() => {
+    connection = new IORedis(REDIS_URL, { maxRetriesPerRequest: null });
+    queue = new Queue(queueName, { connection });
+  });
+
+  afterAll(async () => {
+    await queue.obliterate({ force: true });
+    await queue.close();
+    await connection.quit();
+  });
+
+  it("a retry runs even after the first run has completed", async () => {
+    const workerConn = new IORedis(REDIS_URL, { maxRetriesPerRequest: null });
+    const processed: string[] = [];
+    const worker = new Worker<{ jobId: string }>(
+      queueName,
+      async (job) => {
+        processed.push(job.data.jobId);
+      },
+      { connection: workerConn },
+    );
+    await worker.waitUntilReady();
+
+    const jobId = randomUUID();
+    await queue.add("process", { jobId }, { jobId: buildQueueJobId(jobId) });
+    await waitFor(() => processed.length === 1);
+
+    // Retry: same DB job, new enqueue. Before the fix this was dropped.
+    await queue.add("process", { jobId }, { jobId: buildQueueJobId(jobId) });
+    await waitFor(() => processed.length === 2);
+
+    await worker.close();
+    await workerConn.quit();
+  });
+
+  it("the same state version collapses to one BullMQ job (reconciler re-enqueue is idempotent)", async () => {
+    const jobId = randomUUID();
+    const id = buildQueueJobId(jobId, 1_700_000_000_000);
+
+    await queue.add("process", { jobId }, { jobId: id });
+    await queue.add("process", { jobId }, { jobId: id });
+
+    const waiting = await queue.getJobs(["waiting"]);
+    expect(waiting.filter((j) => j.id === id)).toHaveLength(1);
+  });
+});
 
