@@ -28,5 +28,7 @@ export type {
   JobPriority,
   Prisma,
   Worker,
-  WorkerStatus
+  WorkerStatus,
+  UserRole,
+  User
 } from "./generated/prisma/client.js";

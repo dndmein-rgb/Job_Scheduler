@@ -26,12 +26,7 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
   JWT_ISSUER: z.string().default("job-platform"),
   JWT_AUDIENCE: z.string().default("job-platform-api"),
-  // Single stub account until a users table exists (see tradeoffs below)
-  AUTH_EMAIL: z.string().email(),
-  AUTH_PASSWORD: z
-    .string()
-    .min(12, "AUTH_PASSWORD must be at least 12 characters"),
-  AUTH_TENANT_ID: z.string().min(1).default("default"),
+
 });
 
 const parsed = envSchema.safeParse(process.env);

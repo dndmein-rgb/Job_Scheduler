@@ -11,5 +11,7 @@ export type {
   Prisma,
   CreatePrismaOptions,
   Worker,
-  WorkerStatus
+  WorkerStatus,
+  UserRole,
+  User
 } from "./client.js";

@@ -19,7 +19,8 @@
     "build": "tsc -p tsconfig.json",
     "generate": "prisma generate",
     "migrate": "prisma migrate dev --name init",
-    "studio": "prisma studio"
+    "studio": "prisma studio",
+    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.0",
@@ -28,7 +29,9 @@
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
+    "argon2": "^0.45.3",
     "prisma": "^7.10.0",
+    "tsx": "^4.23.18",
     "typescript": "^5.6.3"
   }
 }
