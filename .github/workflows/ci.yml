@@ -71,6 +71,9 @@ jobs:
       - name: Generate Prisma client
         run: npm run generate -w @job-platform/database
 
+      - name: Build shared packages
+        run: npm run build:packages
+
       - name: Apply migrations
         run: npx prisma migrate deploy
         working-directory: packages/database
