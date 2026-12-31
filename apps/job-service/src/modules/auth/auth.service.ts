@@ -1,4 +1,4 @@
-import { AppError, generateId, NotFoundError } from "@job-platform/shared-utils";
+import { AppError, generateId } from "@job-platform/shared-utils";
 import { prisma } from "../../infrastructure/prisma.js";
 import { mailer } from "../../infrastructure/mailer.js";
 import { signToken } from "../../middlewares/auth.middleware.js";

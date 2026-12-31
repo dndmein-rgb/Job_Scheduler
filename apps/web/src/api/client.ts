@@ -80,3 +80,26 @@ export async function apiFetch<T = unknown>(
   }
   return json as T;
 }
+
+/** Downloads a file that needs the Bearer token (e.g. a report) and triggers a browser save. */
+export async function downloadFile(path: string, filename: string): Promise<void> {
+  const send = () =>
+    fetch(`${BASE}${path}`, {
+      credentials: "include",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+
+  let res = await send();
+  if (res.status === 401 && (await refreshSession())) {
+    res = await send();
+  }
+  if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}

@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "../auth/auth.context";
+import { useLiveStream } from "../api/useLiveStream";
 
 const linkClass = ({ isActive }: { isActive: boolean }) =>
   `block rounded-lg px-3 py-2 text-sm ${
@@ -8,6 +9,10 @@ const linkClass = ({ isActive }: { isActive: boolean }) =>
 
 export function Layout() {
   const { user, logout } = useAuth();
+  const isAdmin = user?.role === "ADMIN";
+
+  // Pushes live stats to admins. Pages still poll as a fallback.
+  useLiveStream(isAdmin);
 
   return (
     <div className="flex min-h-screen">
@@ -22,8 +27,12 @@ export function Layout() {
           <NavLink to="/workers" className={linkClass}>Workers</NavLink>
           <NavLink to="/queues" className={linkClass}>Queues</NavLink>
           <NavLink to="/system" className={linkClass}>System</NavLink>
-          {user?.role === "ADMIN" && (
-            <NavLink to="/users" className={linkClass}>Users</NavLink>
+          {isAdmin && (
+            <>
+              <NavLink to="/tenants" className={linkClass}>Tenants</NavLink>
+              <NavLink to="/schedules" className={linkClass}>Schedules</NavLink>
+              <NavLink to="/users" className={linkClass}>Users</NavLink>
+            </>
           )}
         </nav>
 

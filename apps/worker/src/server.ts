@@ -8,6 +8,7 @@ import { getProcessor, hasProcessor } from "./processors/index.js";
 import { startLeaseHeartbeat } from "./services/lease-heartbeat.js";
 import { workerRegistry } from "./services/worker-registry.service.js";
 import { routeClaimedJob } from "./services/job-routing.js";
+import { writeProgress } from "./services/job-progress.js";
 
 const JOB_QUEUE_NAME = "jobs";
 
@@ -59,12 +60,22 @@ async function main() {
           return;
         }
         if (decision.action === "release") {
-          await jobLifecycle.releaseToQueue(jobId, decision.reason, decision.delayMs);
+          await jobLifecycle.releaseToQueue(
+            jobId,
+            decision.reason,
+            decision.delayMs,
+          );
           return;
         }
 
         const processor = getProcessor(claimed.type);
-        const result = await processor(claimed.payload);
+        const result = await processor({
+          jobId,
+          tenantId: claimed.tenantId,
+          payload: claimed.payload,
+          reportProgress: (percent) => writeProgress(jobId, percent),
+        });
+        await writeProgress(jobId, 100);
         await jobLifecycle.complete(jobId, result, claimed.attempts, t0);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

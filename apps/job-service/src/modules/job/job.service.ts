@@ -1,4 +1,5 @@
 import {
+  AppError,
   ConflictError,
   generateId,
   NotFoundError,
@@ -17,13 +18,21 @@ import type {
 import { initialStatusForCreate } from "./job.state-machine.js";
 import { logger } from "../../config/logger.js";
 import { enqueueJob } from "../../infrastructure/bullmq.js";
-import { JobStatus } from "@job-platform/shared-types";
+import { ADMIN_ONLY_JOB_TYPES, JobStatus } from "@job-platform/shared-types";
 import type { AuthContext } from "../../middlewares/auth.middleware.js";
 
 export class JobService {
   constructor(private readonly repo: JobInterface) {}
 
-  async create(input: CreateJobInput, tenantId: string): Promise<Job> {
+  async create(input: CreateJobInput, auth: AuthContext): Promise<Job> {
+    const tenantId = auth.tenantId;
+    if (ADMIN_ONLY_JOB_TYPES.includes(input.type) && auth.role !== "ADMIN") {
+      throw new AppError(
+        "FORBIDDEN",
+        `Only admins can create ${input.type} jobs`,
+        403,
+      );
+    }
     if (input.idempotencyKey) {
       const existing = await this.repo.findByIdempotencyKey(
         tenantId,

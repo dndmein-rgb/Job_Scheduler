@@ -1,6 +1,7 @@
 import { config } from "./config/index.js";
 import { logger } from "./config/logger.js";
 import { schedulerService } from "./services/scheduler.service.js";
+import { recurringService } from "./services/recurring.service.js";
 
 logger.info("Scheduler starting", {
   pollIntervalMs: config.SCHEDULER_POLL_INTERVAL_MS,
@@ -15,8 +16,9 @@ async function tick() {
   tickInFlight = true;
   try {
     const promoted = await schedulerService.tick();
-    if (promoted > 0) {
-      logger.info("Scheduler tick promoted jobs", { promoted });
+    const fired = await recurringService.tick();
+    if (promoted > 0 || fired > 0) {
+      logger.info("Scheduler tick", { promoted, fired });
     }
   } catch (err) {
     logger.error("Scheduler tick failed", { err });
@@ -26,7 +28,6 @@ async function tick() {
 }
 
 timer = setInterval(() => void tick(), config.SCHEDULER_POLL_INTERVAL_MS);
-// Run once immediately so we don't wait a full interval after boot.
 void tick();
 
 async function shutdown(signal: string) {

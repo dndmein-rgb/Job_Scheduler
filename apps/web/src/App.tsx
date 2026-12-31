@@ -15,6 +15,8 @@ import { Workers } from "./pages/Workers";
 import { Queues } from "./pages/Queues";
 import { System } from "./pages/System";
 import { Users } from "./pages/Users";
+import { Tenants } from "./pages/Tenants";
+import { Schedules } from "./pages/Schedules";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { status } = useAuth();
@@ -52,6 +54,22 @@ export default function App() {
             <Route path="workers" element={<Workers />} />
             <Route path="queues" element={<Queues />} />
             <Route path="system" element={<System />} />
+            <Route
+              path="tenants"
+              element={
+                <RequireAdmin>
+                  <Tenants />
+                </RequireAdmin>
+              }
+            />
+            <Route
+              path="schedules"
+              element={
+                <RequireAdmin>
+                  <Schedules />
+                </RequireAdmin>
+              }
+            />
             <Route
               path="users"
               element={

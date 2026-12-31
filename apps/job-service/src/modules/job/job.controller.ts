@@ -5,7 +5,7 @@ import { CreateJobInput, ListJobsQuery } from "./job.schema.js";
 import { jobService } from "./job.container.js";
 
 export const create = asyncHandler(async (req: Request, res: Response) => {
-  const job = await jobService.create(req.body as CreateJobInput, authOf(req).tenantId);
+    const job = await jobService.create(req.body as CreateJobInput, authOf(req));
   res.status(201).json({ success: true, data: job });
 });
 

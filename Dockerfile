@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:20-alpine AS deps
+FROM node:20-slim AS deps
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
@@ -15,20 +15,17 @@ COPY packages/shared-utils/package.json ./packages/shared-utils/
 
 RUN npm install
 
-FROM node:20-alpine AS build
+FROM node:20-slim AS build
 WORKDIR /app
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/package.json ./package.json
 COPY --from=deps /app/package-lock.json* ./
 
-# Full source (node_modules excluded by .dockerignore)
 COPY . .
 
-# Critical: re-link workspaces now that full package sources exist
 RUN npm install
 
-# Optional but recommended for Prisma apps
 ENV DATABASE_URL="postgresql://jobplatform:jobplatform@localhost:5432/jobplatform?schema=public"
 RUN npx prisma generate --schema=packages/database/prisma/schema.prisma
 
@@ -42,7 +39,7 @@ RUN npm run build -w @job-platform/shared-types \
  && npm run build -w @job-platform/scheduler \
  && npm run build -w @job-platform/reaper
 
-FROM node:20-alpine AS runner
+FROM node:20-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 

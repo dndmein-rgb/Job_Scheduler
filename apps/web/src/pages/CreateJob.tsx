@@ -2,6 +2,23 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api/client";
+import { useAuth } from "../auth/auth.context";
+
+const JOB_TYPES = [
+  "SEND_EMAIL",
+  "GENERATE_REPORT",
+  "PROCESS_WEBHOOK",
+  "CLEANUP",
+] as const;
+const ADMIN_ONLY = ["CLEANUP"];
+
+const DEFAULT_PAYLOADS: Record<string, string> = {
+  SEND_EMAIL: '{\n  "to": "user@example.com",\n  "subject": "Hello"\n}',
+  GENERATE_REPORT: '{\n  "format": "csv"\n}',
+  PROCESS_WEBHOOK:
+    '{\n  "url": "https://httpbin.org/post",\n  "body": { "hi": 1 }\n}',
+  CLEANUP: '{\n  "olderThanDays": 30\n}',
+};
 
 type CreateJobResponse = {
   success: boolean;
@@ -10,6 +27,7 @@ type CreateJobResponse = {
 
 export function CreateJob() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const qc = useQueryClient();
 
   const [type, setType] = useState("SEND_EMAIL");
@@ -79,9 +97,18 @@ export function CreateJob() {
           <select
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"
             value={type}
-            onChange={(e) => setType(e.target.value)}
+            onChange={(e) => {
+              setType(e.target.value);
+              setPayloadText(DEFAULT_PAYLOADS[e.target.value] ?? "{}");
+            }}
           >
-            <option value="SEND_EMAIL">SEND_EMAIL</option>
+            {JOB_TYPES.filter(
+              (t) => !ADMIN_ONLY.includes(t) || user?.role === "ADMIN",
+            ).map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
           </select>
         </label>
 

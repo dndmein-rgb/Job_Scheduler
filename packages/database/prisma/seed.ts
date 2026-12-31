@@ -1,5 +1,5 @@
 import { createPrismaClient } from "../src/client.js";
-import { hash } from "argon2";
+import { hash, Algorithm } from "@node-rs/argon2";
 import "dotenv/config";
 
 const url = process.env.DATABASE_URL;
@@ -21,7 +21,7 @@ async function main() {
   }
 
   const passwordHash = await hash(password, {
-    type: 2,
+    algorithm: Algorithm.Argon2id,
     memoryCost: 19456,
     timeCost: 2,
     parallelism: 1,

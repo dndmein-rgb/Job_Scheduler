@@ -88,6 +88,7 @@ export class JobLifecycleService {
       type: claimed.type,
       payload: claimed.payload,
       attempts: claimed.attempts,
+      tenantId: claimed.tenantId,
     };
   }
   async complete(

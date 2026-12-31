@@ -1,39 +1,48 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
-import { apiFetch } from "../api/client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiFetch, downloadFile } from "../api/client";
 
-type JobResponse = {
-  success: boolean;
-  data: {
-    id: string;
-    type: string;
-    status: string;
-    priority: string;
-    payload: unknown;
-    result?: unknown;
-    error?: string | null;
-    attempts: number;
-    maxAttempts: number;
-    leaseOwner?: string | null;
-    leaseExpiresAt?: string | null;
-    scheduledAt?: string | null;
-    tenantId?: string | null;
-    cancelRequested: boolean;
-    createdAt: string;
-    updatedAt: string;
-    startedAt?: string | null;
-    completedAt?: string | null;
-  };
+type Job = {
+  id: string;
+  type: string;
+  status: string;
+  priority: string;
+  payload: unknown;
+  result: unknown;
+  error: string | null;
+  attempts: number;
+  maxAttempts: number;
+  progress: number | null;
+  tenantId: string;
+  leaseOwner: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
 };
 
-function Row({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="grid grid-cols-3 gap-2 border-b border-slate-800 py-2 text-sm">
-      <div className="text-slate-400">{label}</div>
-      <div className="col-span-2 break-all">{value}</div>
-    </div>
-  );
-}
+type JobResponse = { success: true; data: Job };
+
+type JobEvent = {
+  eventId: string;
+  eventType: string;
+  occurredAt: string;
+  recordedAt: string;
+  published: boolean;
+  details: Record<string, unknown>;
+};
+type EventsResponse = { success: true; data: JobEvent[] };
+
+const EVENT_COLORS: Record<string, string> = {
+  "job.created": "bg-slate-400",
+  "job.queued": "bg-slate-400",
+  "job.started": "bg-sky-400",
+  "job.completed": "bg-emerald-400",
+  "job.failed": "bg-amber-400",
+  "job.retrying": "bg-amber-300",
+  "job.dead": "bg-red-500",
+  "job.cancelled": "bg-slate-600",
+  "job.lease_expired": "bg-orange-400",
+};
 
 export function JobDetail() {
   const { id = "" } = useParams();
@@ -42,125 +51,168 @@ export function JobDetail() {
   const job = useQuery({
     queryKey: ["job", id],
     queryFn: () => apiFetch<JobResponse>(`/jobs/${id}`),
-    enabled: !!id,
     refetchInterval: 3000,
   });
 
-  const cancelMut = useMutation({
-    mutationFn: () =>
-      apiFetch(`/jobs/${id}/cancel`, {
-        method: "POST",
-        body: JSON.stringify({ reason: "cancelled from UI" }),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["job", id] });
-      qc.invalidateQueries({ queryKey: ["jobs"] });
-      qc.invalidateQueries({ queryKey: ["stats"] });
-    },
+  const events = useQuery({
+    queryKey: ["job-events", id],
+    queryFn: () => apiFetch<EventsResponse>(`/jobs/${id}/events`),
+    refetchInterval: 3000,
   });
 
-  const retryMut = useMutation({
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ["job", id] });
+    void qc.invalidateQueries({ queryKey: ["job-events", id] });
+  };
+
+  const cancel = useMutation({
+    mutationFn: () => apiFetch(`/jobs/${id}/cancel`, { method: "POST" }),
+    onSuccess: refresh,
+  });
+
+  const retry = useMutation({
     mutationFn: () => apiFetch(`/jobs/${id}/retry`, { method: "POST" }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["job", id] });
-      qc.invalidateQueries({ queryKey: ["jobs"] });
-      qc.invalidateQueries({ queryKey: ["stats"] });
-    },
+    onSuccess: refresh,
   });
 
-  if (job.isLoading) return <p className="text-slate-400">Loading…</p>;
-  if (job.isError)
-    return <p className="text-red-400">{(job.error as Error).message}</p>;
+  if (job.isLoading) return <p className="text-slate-400">Loading job…</p>;
+  if (job.isError) return <p className="text-red-400">{(job.error as Error).message}</p>;
 
-  const j = job.data!.data;
-  const canCancel = !["COMPLETED", "CANCELLED", "DEAD"].includes(j.status);
-  const canRetry = ["FAILED", "DEAD"].includes(j.status);
+  const j = job.data?.data;
+  if (!j) return null;
+
+  const canCancel = ["PENDING", "SCHEDULED", "QUEUED", "RETRYING", "RUNNING"].includes(j.status);
+  const canRetry = j.status === "FAILED" || j.status === "DEAD";
+  const hasReport = j.type === "GENERATE_REPORT" && j.status === "COMPLETED";
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-start justify-between gap-4">
         <div>
-          <Link to="/jobs" className="text-sm text-indigo-400 hover:underline">
+          <Link to="/jobs" className="text-xs text-indigo-400 hover:underline">
             ← Jobs
           </Link>
-          <h1 className="mt-1 font-mono text-xl font-semibold">{j.id}</h1>
+          <h1 className="mt-1 text-2xl font-semibold">{j.type}</h1>
+          <p className="font-mono text-xs text-slate-400">{j.id}</p>
         </div>
         <div className="flex gap-2">
-          {canCancel && (
+          {hasReport && (
             <button
-              onClick={() => cancelMut.mutate()}
-              disabled={cancelMut.isPending}
-              className="rounded-lg border border-slate-600 px-3 py-1.5 text-sm hover:bg-slate-800 disabled:opacity-50"
+              onClick={() => void downloadFile(`/jobs/${j.id}/report`, `report-${j.id}.csv`)}
+              className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800"
             >
-              Cancel
+              Download report
             </button>
           )}
           {canRetry && (
             <button
-              onClick={() => retryMut.mutate()}
-              disabled={retryMut.isPending}
+              onClick={() => retry.mutate()}
+              disabled={retry.isPending}
               className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm hover:bg-indigo-500 disabled:opacity-50"
             >
               Retry
             </button>
           )}
+          {canCancel && (
+            <button
+              onClick={() => cancel.mutate()}
+              disabled={cancel.isPending}
+              className="rounded-lg border border-red-500/50 px-3 py-1.5 text-sm text-red-300 hover:bg-red-950/40 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          )}
         </div>
       </div>
 
-      {(cancelMut.isError || retryMut.isError) && (
+      {(retry.isError || cancel.isError) && (
         <p className="text-sm text-red-400">
-          {(cancelMut.error as Error)?.message ||
-            (retryMut.error as Error)?.message}
+          {((retry.error ?? cancel.error) as Error).message}
         </p>
       )}
 
-      <div className="rounded-xl border border-slate-700 bg-slate-900/50 p-4">
-        <Row label="Type" value={j.type} />
-        <Row label="Status" value={j.status} />
-        <Row label="Priority" value={j.priority} />
-        <Row label="Attempts" value={`${j.attempts} / ${j.maxAttempts}`} />
-        <Row label="Tenant" value={j.tenantId ?? "—"} />
-        <Row label="Lease owner" value={j.leaseOwner ?? "—"} />
-        <Row
-          label="Lease expires"
-          value={
-            j.leaseExpiresAt ? new Date(j.leaseExpiresAt).toLocaleString() : "—"
-          }
-        />
-        <Row
-          label="Scheduled"
-          value={
-            j.scheduledAt ? new Date(j.scheduledAt).toLocaleString() : "—"
-          }
-        />
-        <Row label="Created" value={new Date(j.createdAt).toLocaleString()} />
-        <Row
-          label="Started"
-          value={j.startedAt ? new Date(j.startedAt).toLocaleString() : "—"}
-        />
-        <Row
-          label="Completed"
-          value={
-            j.completedAt ? new Date(j.completedAt).toLocaleString() : "—"
-          }
-        />
-        <Row label="Error" value={j.error ?? "—"} />
-      </div>
+      <section className="grid gap-3 md:grid-cols-4">
+        <Field label="Status" value={j.status} />
+        <Field label="Priority" value={j.priority} />
+        <Field label="Attempts" value={`${j.attempts} / ${j.maxAttempts}`} />
+        <Field label="Worker" value={j.leaseOwner ?? "—"} />
+      </section>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <section className="rounded-xl border border-slate-700 bg-slate-900 p-4">
+        <div className="mb-2 flex justify-between text-sm">
+          <span className="text-slate-300">Progress</span>
+          <span className="text-slate-400">{j.progress != null ? `${j.progress}%` : "—"}</span>
+        </div>
+        <div className="h-2 w-full overflow-hidden rounded bg-slate-800">
+          <div
+            className="h-2 rounded bg-indigo-500 transition-all"
+            style={{ width: `${j.progress ?? 0}%` }}
+          />
+        </div>
+      </section>
+
+      {j.error && (
+        <section className="rounded-xl border border-red-500/40 bg-red-950/40 p-4 text-sm text-red-200">
+          {j.error}
+        </section>
+      )}
+
+      <section className="rounded-xl border border-slate-700 bg-slate-900 p-4">
+        <h2 className="mb-4 text-sm font-medium text-slate-300">Timeline</h2>
+        {events.isLoading && <p className="text-sm text-slate-500">Loading events…</p>}
+        {events.data?.data.length === 0 && (
+          <p className="text-sm text-slate-500">No events yet.</p>
+        )}
+        <ol className="space-y-4">
+          {events.data?.data.map((e) => (
+            <li key={e.eventId} className="flex gap-3">
+              <div className="flex flex-col items-center">
+                <span
+                  className={`mt-1 h-3 w-3 rounded-full ${EVENT_COLORS[e.eventType] ?? "bg-slate-500"}`}
+                />
+                <span className="w-px flex-1 bg-slate-800" />
+              </div>
+              <div className="flex-1 pb-2">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-sm font-medium">{e.eventType}</span>
+                  <span className="text-xs text-slate-500">
+                    {new Date(e.occurredAt).toLocaleString()}
+                  </span>
+                </div>
+                {Object.keys(e.details).length > 0 && (
+                  <pre className="mt-1 overflow-x-auto rounded bg-slate-950 p-2 text-xs text-slate-400">
+                    {JSON.stringify(e.details, null, 2)}
+                  </pre>
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section className="grid gap-3 md:grid-cols-2">
         <div className="rounded-xl border border-slate-700 bg-slate-900 p-4">
           <h2 className="mb-2 text-sm font-medium text-slate-300">Payload</h2>
-          <pre className="overflow-auto text-xs text-slate-300">
+          <pre className="overflow-x-auto text-xs text-slate-400">
             {JSON.stringify(j.payload, null, 2)}
           </pre>
         </div>
         <div className="rounded-xl border border-slate-700 bg-slate-900 p-4">
           <h2 className="mb-2 text-sm font-medium text-slate-300">Result</h2>
-          <pre className="overflow-auto text-xs text-slate-300">
+          <pre className="overflow-x-auto text-xs text-slate-400">
             {j.result ? JSON.stringify(j.result, null, 2) : "—"}
           </pre>
         </div>
-      </div>
+      </section>
+    </div>
+  );
+}
+
+function Field({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-slate-700 bg-slate-900 p-4">
+      <div className="text-xs uppercase tracking-wide text-slate-400">{label}</div>
+      <div className="mt-1 truncate text-sm font-medium">{value}</div>
     </div>
   );
 }

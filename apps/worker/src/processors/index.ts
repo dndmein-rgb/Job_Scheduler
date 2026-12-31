@@ -1,9 +1,14 @@
 import { sendEmailProcessor } from "./send-email.processor.js";
-
-type Processor = (payload: unknown) => Promise<Record<string, unknown>>;
+import { generateReportProcessor } from "./generate-report.processor.js";
+import { processWebhookProcessor } from "./process-webhook.processor.js";
+import { cleanupProcessor } from "./cleanup.processor.js";
+import type { Processor } from "./types.js";
 
 const registry: Record<string, Processor> = {
   SEND_EMAIL: sendEmailProcessor,
+  GENERATE_REPORT: generateReportProcessor,
+  PROCESS_WEBHOOK: processWebhookProcessor,
+  CLEANUP: cleanupProcessor,
 };
 
 export function hasProcessor(type: string): boolean {
