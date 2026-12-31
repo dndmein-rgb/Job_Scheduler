@@ -1,16 +1,25 @@
 import { Router } from "express";
-import { asyncHandler, AppError, generateId } from "@job-platform/shared-utils";
-import { prisma } from "../../infrastructure/prisma.js";
-import { signToken } from "../../middlewares/auth.middleware.js";
+import type { Request } from "express";
+import { asyncHandler, AppError } from "@job-platform/shared-utils";
+import { requireAuth, authOf } from "../../middlewares/auth.middleware.js";
 import { validateBody } from "../../middlewares/validate.middleware.js";
 import { createRateLimiter } from "../../middlewares/rate-limit.middleware.js";
-import { DUMMY_HASH, hashPassword, verifyPassword } from "./password.js";
 import {
   loginSchema,
+  resendVerificationSchema,
   signupSchema,
+  verifyEmailSchema,
   type LoginInput,
+  type ResendVerificationInput,
   type SignupInput,
+  type VerifyEmailInput,
 } from "./auth.schema.js";
+import { authService } from "./auth.service.js";
+import {
+  clearRefreshCookie,
+  readRefreshCookie,
+  setRefreshCookie,
+} from "./auth.cookies.js";
 
 const loginLimiter = createRateLimiter({
   windowMs: 15 * 60_000,
@@ -19,8 +28,6 @@ const loginLimiter = createRateLimiter({
   error: { code: "LOGIN_RATE_LIMITED", message: "Too many login attempts. Try later." },
 });
 
-// Signup is more abusable than login (it creates rows and costs an argon2 hash),
-// so it gets its own tighter bucket.
 const signupLimiter = createRateLimiter({
   windowMs: 60 * 60_000,
   limit: 5,
@@ -28,10 +35,19 @@ const signupLimiter = createRateLimiter({
   error: { code: "SIGNUP_RATE_LIMITED", message: "Too many signups from this address. Try later." },
 });
 
-// Duck-typed Prisma unique-constraint check (same approach as job.service.ts).
-function isUniqueViolation(err: unknown): boolean {
-  return typeof err === "object" && err !== null && "code" in err && err.code === "P2002";
-}
+const resendLimiter = createRateLimiter({
+  windowMs: 60 * 60_000,
+  limit: 5,
+  prefix: "auth-resend",
+  error: { code: "RESEND_RATE_LIMITED", message: "Too many requests. Try later." },
+});
+
+const refreshLimiter = createRateLimiter({
+  windowMs: 60_000,
+  limit: 60,
+  prefix: "auth-refresh",
+  error: { code: "REFRESH_RATE_LIMITED", message: "Too many refresh attempts." },
+});
 
 const router = Router();
 
@@ -40,33 +56,35 @@ router.post(
   signupLimiter,
   validateBody(signupSchema),
   asyncHandler(async (req, res) => {
-    const { email, password } = req.body as SignupInput;
-
-    const passwordHash = await hashPassword(password);
-
-    let user;
-    try {
-      user = await prisma.user.create({
-        data: {
-          email: email.toLowerCase(),
-          passwordHash,
-          role: "USER", // hard-coded: signup can never grant ADMIN
-          tenantId: generateId(), // own tenant = own isolated job space
-        },
-      });
-    } catch (err) {
-      if (isUniqueViolation(err)) {
-        throw new AppError("EMAIL_TAKEN", "An account with this email already exists", 409);
-      }
-      throw err;
-    }
-
-    const token = await signToken({
-      userId: user.id,
-      tenantId: user.tenantId,
-      role: user.role,
+    await authService.signup(req.body as SignupInput);
+    // No session yet: the user must verify their email first.
+    res.status(201).json({
+      success: true,
+      data: { message: "Account created. Check your email to verify it." },
     });
-    res.status(201).json({ success: true, data: { token, expiresIn: 3600 } });
+  }),
+);
+
+router.post(
+  "/verify-email",
+  validateBody(verifyEmailSchema),
+  asyncHandler(async (req, res) => {
+    await authService.verifyEmail(req.body as VerifyEmailInput);
+    res.status(200).json({ success: true, data: { verified: true } });
+  }),
+);
+
+router.post(
+  "/resend-verification",
+  resendLimiter,
+  validateBody(resendVerificationSchema),
+  asyncHandler(async (req, res) => {
+    await authService.resendVerification(req.body as ResendVerificationInput);
+    // Same response whether or not the account exists.
+    res.status(200).json({
+      success: true,
+      data: { message: "If that account exists and is unverified, a new link was sent." },
+    });
   }),
 );
 
@@ -75,25 +93,46 @@ router.post(
   loginLimiter,
   validateBody(loginSchema),
   asyncHandler(async (req, res) => {
-    const { email, password } = req.body as LoginInput;
-
-    const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() },
+    const session = await authService.login(req.body as LoginInput);
+    setRefreshCookie(res, session.refreshToken);
+    res.status(200).json({
+      success: true,
+      data: { token: session.accessToken, expiresIn: session.expiresIn },
     });
+  }),
+);
 
-    // Always run one verification so timing doesn't reveal whether the email exists.
-    const passwordOk = await verifyPassword(user?.passwordHash ?? DUMMY_HASH, password);
+router.post(
+  "/refresh",
+  refreshLimiter,
+  asyncHandler(async (req, res) => {
+    const raw = readRefreshCookie(req);
+    if (!raw) throw new AppError("UNAUTHORIZED", "No active session", 401);
 
-    if (!user || !passwordOk) {
-      throw new AppError("INVALID_CREDENTIALS", "Invalid email or password", 401);
-    }
-
-    const token = await signToken({
-      userId: user.id,
-      tenantId: user.tenantId,
-      role: user.role,
+    const session = await authService.refresh(raw);
+    setRefreshCookie(res, session.refreshToken);
+    res.status(200).json({
+      success: true,
+      data: { token: session.accessToken, expiresIn: session.expiresIn },
     });
-    res.status(200).json({ success: true, data: { token, expiresIn: 3600 } });
+  }),
+);
+
+router.post(
+  "/logout",
+  asyncHandler(async (req, res) => {
+    await authService.logout(readRefreshCookie(req));
+    clearRefreshCookie(res);
+    res.status(200).json({ success: true, data: { loggedOut: true } });
+  }),
+);
+
+router.get(
+  "/me",
+  requireAuth,
+  asyncHandler(async (req: Request, res) => {
+    const me = await authService.me(authOf(req).userId);
+    res.status(200).json({ success: true, data: me });
   }),
 );
 

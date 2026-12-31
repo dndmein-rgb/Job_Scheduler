@@ -25,7 +25,7 @@ export async function signToken(ctx: AuthContext): Promise<string> {
     .setIssuer(config.JWT_ISSUER)
     .setAudience(config.JWT_AUDIENCE)
     .setIssuedAt()
-    .setExpirationTime("1h")
+    .setExpirationTime("15m")
     .sign(secret);
 }
 

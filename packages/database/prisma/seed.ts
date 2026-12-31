@@ -7,30 +7,36 @@ if (!url) throw new Error("DATABASE_URL is not set");
 
 const prisma = createPrismaClient({ connectionString: url });
 
-const SEED_USERS = [
-  { email: "admin.a@example.com", role: "ADMIN", tenantId: "tenant-a" },
-  { email: "user.a@example.com", role: "USER", tenantId: "tenant-a" },
-  { email: "admin.b@example.com", role: "ADMIN", tenantId: "tenant-b" },
-  { email: "user.b@example.com", role: "USER", tenantId: "tenant-b" },
-] as const;
+// Only the bootstrap admin is seeded. Everyone else signs up and verifies by email.
+const SEED_ADMIN = {
+  email: "admin.a@example.com",
+  role: "ADMIN" as const,
+  tenantId: "tenant-a",
+};
 
 async function main() {
-  // Read the shared dev password from the environment, never from source.
   const password = process.env.SEED_PASSWORD;
   if (!password || password.length < 12) {
     throw new Error("SEED_PASSWORD must be set and at least 12 characters");
   }
 
-  const passwordHash = await hash(password, { type: 2, memoryCost: 19456, timeCost: 2, parallelism: 1 });
+  const passwordHash = await hash(password, {
+    type: 2,
+    memoryCost: 19456,
+    timeCost: 2,
+    parallelism: 1,
+  });
 
-  for (const u of SEED_USERS) {
-    await prisma.user.upsert({
-      where: { email: u.email },
-      update: { role: u.role, tenantId: u.tenantId, passwordHash },
-      create: { ...u, passwordHash },
-    });
-    console.log(`seeded ${u.email} (${u.role}, ${u.tenantId})`);
-  }
+  // Seeded accounts are trusted, so they skip email verification.
+  const verifiedAt = new Date();
+
+  await prisma.user.upsert({
+    where: { email: SEED_ADMIN.email },
+    update: { role: SEED_ADMIN.role, tenantId: SEED_ADMIN.tenantId, passwordHash, emailVerifiedAt: verifiedAt },
+    create: { ...SEED_ADMIN, passwordHash, emailVerifiedAt: verifiedAt },
+  });
+  console.log(`seeded ${SEED_ADMIN.email} (ADMIN, verified)`);
+
   await prisma.$disconnect();
 }
 
