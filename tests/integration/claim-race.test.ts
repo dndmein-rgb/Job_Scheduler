@@ -31,6 +31,7 @@ describe("claim race (regression: one QUEUED job run by many workers)", () => {
         status: "QUEUED",
         payload: {},
         maxAttempts: 3,
+        tenantId: "tenant-test",
       },
     });
     console.log("beforeAll: done");
