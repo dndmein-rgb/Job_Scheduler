@@ -385,8 +385,6 @@ services:
       NODE_ENV: production
       PORT: "3010"
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
-      AUTH_EMAIL: ${AUTH_EMAIL:?AUTH_EMAIL must be set}
-      AUTH_PASSWORD: ${AUTH_PASSWORD:?AUTH_PASSWORD must be set}
       DATABASE_URL: "postgresql://jobplatform:${POSTGRES_PASSWORD:-jobplatform}@postgres:5432/jobplatform?schema=public"
       REDIS_URL: "redis://:${REDIS_PASSWORD:-jobplatform}@redis:6379"
       KAFKA_BROKER: kafka:9092
@@ -506,7 +504,7 @@ networks:
 FILE: Dockerfile
 ================================================
 # syntax=docker/dockerfile:1
-FROM node:20-alpine AS deps
+FROM node:20-slim AS deps
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
@@ -522,20 +520,17 @@ COPY packages/shared-utils/package.json ./packages/shared-utils/
 
 RUN npm install
 
-FROM node:20-alpine AS build
+FROM node:20-slim AS build
 WORKDIR /app
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/package.json ./package.json
 COPY --from=deps /app/package-lock.json* ./
 
-# Full source (node_modules excluded by .dockerignore)
 COPY . .
 
-# Critical: re-link workspaces now that full package sources exist
 RUN npm install
 
-# Optional but recommended for Prisma apps
 ENV DATABASE_URL="postgresql://jobplatform:jobplatform@localhost:5432/jobplatform?schema=public"
 RUN npx prisma generate --schema=packages/database/prisma/schema.prisma
 
@@ -549,7 +544,7 @@ RUN npm run build -w @job-platform/shared-types \
  && npm run build -w @job-platform/scheduler \
  && npm run build -w @job-platform/reaper
 
-FROM node:20-alpine AS runner
+FROM node:20-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
@@ -698,9 +693,9 @@ FILE: apps/job-service/package.json
     "@job-platform/shared-kafka": "*",
     "@job-platform/shared-types": "*",
     "@job-platform/shared-utils": "*",
+    "@node-rs/argon2": "^2.2.2",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
-    "argon2": "^0.45.3",
     "bullmq": "^5.25.5",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
@@ -2844,7 +2839,7 @@ export type ResendVerificationInput = z.infer<typeof resendVerificationSchema>;
 ================================================
 FILE: apps/job-service/src/modules/auth/auth.service.ts
 ================================================
-import { AppError, generateId, NotFoundError } from "@job-platform/shared-utils";
+import { AppError, generateId } from "@job-platform/shared-utils";
 import { prisma } from "../../infrastructure/prisma.js";
 import { mailer } from "../../infrastructure/mailer.js";
 import { signToken } from "../../middlewares/auth.middleware.js";
@@ -3093,22 +3088,25 @@ export function hashToken(token: string): string {
 ================================================
 FILE: apps/job-service/src/modules/auth/password.ts
 ================================================
-import argon2 from "argon2";
+import { hash, verify } from "@node-rs/argon2";
+
+// argon2id is algorithm value 2 in @node-rs/argon2 (const enums can't be imported under isolatedModules).
+const ARGON2ID = 2;
 
 // argon2id with OWASP-recommended parameters (memory 19 MiB, 2 iterations, 1 lane).
 const HASH_OPTIONS = {
-  type: argon2.argon2id,
+  algorithm: ARGON2ID,
   memoryCost: 19456,
   timeCost: 2,
   parallelism: 1,
-} as const;
+};
 
 export function hashPassword(plain: string): Promise<string> {
-  return argon2.hash(plain, HASH_OPTIONS);
+  return hash(plain, HASH_OPTIONS);
 }
 
-export function verifyPassword(hash: string, plain: string): Promise<boolean> {
-  return argon2.verify(hash, plain);
+export function verifyPassword(hashed: string, plain: string): Promise<boolean> {
+  return verify(hashed, plain);
 }
 
 /**
@@ -3116,7 +3114,7 @@ export function verifyPassword(hash: string, plain: string): Promise<boolean> {
  * this when the email is unknown, so response time doesn't reveal whether
  * the account exists.
  */
-export const DUMMY_HASH = await argon2.hash(
+export const DUMMY_HASH = await hash(
   `dummy-${Math.random().toString(36)}`,
   HASH_OPTIONS,
 );
@@ -6622,6 +6620,14 @@ const JOB_TYPES = [
 ] as const;
 const ADMIN_ONLY = ["CLEANUP"];
 
+const DEFAULT_PAYLOADS: Record<string, string> = {
+  SEND_EMAIL: '{\n  "to": "user@example.com",\n  "subject": "Hello"\n}',
+  GENERATE_REPORT: '{\n  "format": "csv"\n}',
+  PROCESS_WEBHOOK:
+    '{\n  "url": "https://httpbin.org/post",\n  "body": { "hi": 1 }\n}',
+  CLEANUP: '{\n  "olderThanDays": 30\n}',
+};
+
 type CreateJobResponse = {
   success: boolean;
   data: { id: string };
@@ -6699,7 +6705,10 @@ export function CreateJob() {
           <select
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"
             value={type}
-            onChange={(e) => setType(e.target.value)}
+            onChange={(e) => {
+              setType(e.target.value);
+              setPayloadText(DEFAULT_PAYLOADS[e.target.value] ?? "{}");
+            }}
           >
             {JOB_TYPES.filter(
               (t) => !ADMIN_ONLY.includes(t) || user?.role === "ADMIN",
@@ -9750,8 +9759,8 @@ FILE: packages/database/package.json
     "pg": "^8.23.0"
   },
   "devDependencies": {
+    "@node-rs/argon2": "^2.2.2",
     "@types/node": "^22.9.0",
-    "argon2": "^0.45.3",
     "prisma": "^7.10.0",
     "tsx": "^4.23.18",
     "typescript": "^5.6.3"
@@ -9959,7 +9968,7 @@ model RecurringJob {
 FILE: packages/database/prisma/seed.ts
 ================================================
 import { createPrismaClient } from "../src/client.js";
-import { hash } from "argon2";
+import { hash, Algorithm } from "@node-rs/argon2";
 import "dotenv/config";
 
 const url = process.env.DATABASE_URL;
@@ -9981,7 +9990,7 @@ async function main() {
   }
 
   const passwordHash = await hash(password, {
-    type: 2,
+    algorithm: Algorithm.Argon2id,
     memoryCost: 19456,
     timeCost: 2,
     parallelism: 1,

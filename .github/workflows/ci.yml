@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  unit:
+    name: Lint, typecheck, unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Generate Prisma client
+        run: npm run generate -w @job-platform/database
+
+      - name: Build shared packages
+        run: npm run build:packages
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npx vitest run apps packages --exclude tests/integration/**
+
+  integration:
+    name: Integration tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: unit
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: jobplatform
+          POSTGRES_PASSWORD: jobplatform
+          POSTGRES_DB: jobplatform
+        ports: ["5435:5432"]
+        options: >-
+          --health-cmd "pg_isready -U jobplatform -d jobplatform"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis/redis-stack:6.2.6-v19
+        env:
+          REDIS_ARGS: "--requirepass jobplatform"
+        ports: ["6381:6379"]
+        options: >-
+          --health-cmd "redis-cli -a jobplatform ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://jobplatform:jobplatform@localhost:5435/jobplatform?schema=public
+      REDIS_URL: redis://:jobplatform@localhost:6381
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Generate Prisma client
+        run: npm run generate -w @job-platform/database
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy --schema packages/database/prisma/schema.prisma
+
+      - name: Integration tests
+        run: npx vitest run tests/integration
