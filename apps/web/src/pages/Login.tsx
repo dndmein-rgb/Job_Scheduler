@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { apiFetch, setToken } from "../api/client";
 
 type LoginResponse = { success: true; data: { token: string; expiresIn: number } };
@@ -65,6 +65,12 @@ export function Login() {
           {busy ? "Signing in…" : "Sign in"}
         </button>
       </form>
+      <p className="text-center text-sm text-slate-400">
+              No account?{" "}
+              <Link to="/signup" className="text-indigo-400 hover:underline">
+                Sign up
+              </Link>
+            </p>
     </div>
   );
 }

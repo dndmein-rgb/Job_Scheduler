@@ -11,6 +11,7 @@ import { DeadLetter } from "./pages/DeadLetter";
 import { Workers } from "./pages/Workers";
 import { Queues } from "./pages/Queues";
 import { System } from "./pages/System";
+import { Signup } from "./pages/Signup";
 
 // A 401 from any request sends the user back to login.
 setUnauthorizedHandler(() => {
@@ -26,6 +27,7 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="login" element={<Login />} />
+        <Route path="signup" element={<Signup />} />
         <Route
           element={
             <RequireAuth>

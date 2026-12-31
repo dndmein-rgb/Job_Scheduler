@@ -26,7 +26,7 @@ Directory structure:
     │   │       │   ├── readiness.ts
     │   │       │   └── redis.ts
     │   │       ├── middlewares/
-    │   │       │   ├── admin-auth.middleware.ts
+    │   │       │   ├── auth.middleware.ts
     │   │       │   ├── cors.middleware.ts
     │   │       │   ├── error.middleware.ts
     │   │       │   ├── rate-limit.middleware.ts
@@ -40,6 +40,9 @@ Directory structure:
     │   │       │   │   ├── admin.schema.ts
     │   │       │   │   ├── admin.service.ts
     │   │       │   │   └── admin.types.ts
+    │   │       │   ├── auth/
+    │   │       │   │   ├── auth.route.ts
+    │   │       │   │   └── password.ts
     │   │       │   ├── health/
     │   │       │   │   └── health.route.ts
     │   │       │   ├── job/
@@ -121,6 +124,7 @@ Directory structure:
     │   │           ├── DeadLetter.tsx
     │   │           ├── JobDetail.tsx
     │   │           ├── Jobs.tsx
+    │   │           ├── Login.tsx
     │   │           ├── Queues.tsx
     │   │           ├── System.tsx
     │   │           └── Workers.tsx
@@ -155,9 +159,14 @@ Directory structure:
     │   │   ├── .env.example
     │   │   ├── prisma/
     │   │   │   ├── schema.prisma
+    │   │   │   ├── seed.ts
     │   │   │   └── migrations/
     │   │   │       ├── migration_lock.toml
-    │   │   │       └── 20261012054651_init/
+    │   │   │       ├── 20261012054651_init/
+    │   │   │       │   └── migration.sql
+    │   │   │       ├── 20261230135012_tenant_scoped_idempotency/
+    │   │   │       │   └── migration.sql
+    │   │   │       └── 20261230161218_init/
     │   │   │           └── migration.sql
     │   │   └── src/
     │   │       ├── client.ts
@@ -340,7 +349,9 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3010"
-      ADMIN_API_KEY: ${ADMIN_API_KEY:-dev-admin-key-change-me}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      AUTH_EMAIL: ${AUTH_EMAIL:?AUTH_EMAIL must be set}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:?AUTH_PASSWORD must be set}
       DATABASE_URL: "postgresql://jobplatform:${POSTGRES_PASSWORD:-jobplatform}@postgres:5432/jobplatform?schema=public"
       REDIS_URL: "redis://:${REDIS_PASSWORD:-jobplatform}@redis:6379"
       KAFKA_BROKER: kafka:9092
@@ -618,7 +629,8 @@ KAFKA_CLIENT_ID=job-platform
 
 JOB_SERVICE_PORT=3010
 
-ADMIN_API_KEY=admin_key
+JWT_SECRET=6atJN2i7_giZwKYFUG5R3h9hM_HNcu53ilrhB-VMgMm2dXU9R2Fj4z1wepZZHp4x
+
 POSTGRES_PASSWORD=jobplatform
 REDIS_PASSWORD=jobplatform
 
@@ -648,6 +660,7 @@ FILE: apps/job-service/package.json
     "@job-platform/shared-utils": "*",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
+    "argon2": "^0.45.3",
     "bullmq": "^5.25.5",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
@@ -655,6 +668,7 @@ FILE: apps/job-service/package.json
     "express-rate-limit": "^8.7.1",
     "helmet": "^8.0.0",
     "ioredis": "^5.4.1",
+    "jose": "^6.3.1",
     "pg": "^8.23.0",
     "pino": "^9.5.0",
     "pino-http": "^10.3.0",
@@ -711,6 +725,8 @@ RATE_LIMIT_MAX_TENANT=30
 RATE_LIMIT_MAX_IP=60
 ADMIN_API_KEY=change-me-to-a-long-random-secret
 
+JWT_SECRET=
+
 
 ================================================
 FILE: apps/job-service/src/app.ts
@@ -726,7 +742,8 @@ import { globalRateLimiter } from "./middlewares/rate-limit.middleware.js";
 import healthRoutes from "./modules/health/health.route.js";
 import jobRoutes from "./modules/job/job.route.js";
 import workerRoutes from "./modules/worker/worker.route.js";
-import adminRoutes from "./modules/admin/admin.route.js";  
+import adminRoutes from "./modules/admin/admin.route.js"; 
+import authRoutes from "./modules/auth/auth.route.js";
 
 export function createApp() {
   const app = express();
@@ -741,6 +758,7 @@ export function createApp() {
   app.use("/jobs", jobRoutes);
   app.use("/workers", workerRoutes);
   app.use("/admin", adminRoutes);  
+   app.use("/auth", authRoutes);
 
   app.use((_req, res) => {
     res.status(404).json({
@@ -806,12 +824,13 @@ main().catch((err) => {
 ================================================
 FILE: apps/job-service/src/config/index.ts
 ================================================
-import "dotenv/config"
+import "dotenv/config";
 import { z } from "zod";
 
-
 const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+  NODE_ENV: z
+    .enum(["development", "production", "test"])
+    .default("development"),
   PORT: z.coerce.number().default(3010),
   LOG_LEVEL: z.string().default("info"),
   DATABASE_URL: z.string().min(1),
@@ -819,21 +838,30 @@ const envSchema = z.object({
   KAFKA_BROKER: z.string().default("localhost:9096"),
   KAFKA_CLIENT_ID: z.string().default("job-service"),
   CLIENT_ORIGINS: z
-        .string()
-        .min(1)
-        .transform((value) => value.split(",").map((origin) => origin.trim())),
-  RATE_LIMIT_ENABLED: z.string().default("true").transform((v) => v === "true" || v === "1"),
+    .string()
+    .min(1)
+    .transform((value) => value.split(",").map((origin) => origin.trim())),
+  RATE_LIMIT_ENABLED: z
+    .string()
+    .default("true")
+    .transform((v) => v === "true" || v === "1"),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().default(60_000),
   RATE_LIMIT_MAX_GLOBAL: z.coerce.number().default(120),
   RATE_LIMIT_MAX_TENANT: z.coerce.number().default(30),
   RATE_LIMIT_MAX_IP: z.coerce.number().default(60),
-  ADMIN_API_KEY: z.string().min(1).optional(), 
+  JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
+  JWT_ISSUER: z.string().default("job-platform"),
+  JWT_AUDIENCE: z.string().default("job-platform-api"),
+
 });
 
 const parsed = envSchema.safeParse(process.env);
 
 if (!parsed.success) {
-  console.error("Invalid environment variables:", parsed.error.flatten().fieldErrors);
+  console.error(
+    "Invalid environment variables:",
+    parsed.error.flatten().fieldErrors,
+  );
   process.exit(1);
 }
 
@@ -843,6 +871,7 @@ export const config = {
 } as const;
 
 console.log("CLIENT_ORIGIN", config.CLIENT_ORIGINS);
+
 
 
 ================================================
@@ -1436,47 +1465,84 @@ export default RedisClient;
 
 
 ================================================
-FILE: apps/job-service/src/middlewares/admin-auth.middleware.ts
+FILE: apps/job-service/src/middlewares/auth.middleware.ts
 ================================================
-import type { Request, Response, NextFunction, RequestHandler } from "express";
+import type { Request, RequestHandler } from "express";
+import { SignJWT, jwtVerify } from "jose";
 import { AppError } from "@job-platform/shared-utils";
 import { config } from "../config/index.js";
 
-/**
- * Protect /admin routes with a shared API key.
- * Accepts: X-API-Key: <key>  OR  Authorization: Bearer <key>
- */
-export const adminAuth: RequestHandler = (
-  req: Request,
-  _res: Response,
-  next: NextFunction,
-) => {
-  const expected = (config as { ADMIN_API_KEY?: string }).ADMIN_API_KEY;
+export type Role = "ADMIN" | "USER";
 
-  // Dev escape: if no key configured, allow (log once in real apps)
-  if (!expected) {
+export type AuthContext = {
+  userId: string;
+  tenantId: string;
+  role: Role;
+};
+
+// Keys are read once at boot; config validation already guarantees the length.
+const secret = new TextEncoder().encode(config.JWT_SECRET);
+
+function isRole(value: unknown): value is Role {
+  return value === "ADMIN" || value === "USER";
+}
+
+export async function signToken(ctx: AuthContext): Promise<string> {
+  return new SignJWT({ tenantId: ctx.tenantId, role: ctx.role })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(ctx.userId)
+    .setIssuer(config.JWT_ISSUER)
+    .setAudience(config.JWT_AUDIENCE)
+    .setIssuedAt()
+    .setExpirationTime("1h")
+    .sign(secret);
+}
+
+export async function verifyToken(token: string): Promise<AuthContext> {
+  // Pinning `algorithms` prevents the classic "alg: none" / algorithm-confusion attacks.
+  const { payload } = await jwtVerify(token, secret, {
+    algorithms: ["HS256"],
+    issuer: config.JWT_ISSUER,
+    audience: config.JWT_AUDIENCE,
+  });
+
+  // Claims are untrusted input even after the signature checks out.
+  const { tenantId, role } = payload as { tenantId?: unknown; role?: unknown };
+  if (typeof payload.sub !== "string" || typeof tenantId !== "string" || !isRole(role)) {
+    throw new Error("Malformed token claims");
+  }
+  return { userId: payload.sub, tenantId, role };
+}
+
+export const requireAuth: RequestHandler = async (req, _res, next) => {
+  const header = req.header("authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
+
+  if (!token) {
+    next(new AppError("UNAUTHORIZED", "Missing bearer token", 401));
+    return;
+  }
+  try {
+    req.auth = await verifyToken(token);
     next();
+  } catch {
+    next(new AppError("UNAUTHORIZED", "Invalid or expired token", 401));
+  }
+};
+
+export const requireAdmin: RequestHandler = (req, _res, next) => {
+  if (req.auth?.role !== "ADMIN") {
+    next(new AppError("FORBIDDEN", "Admin role required", 403));
     return;
   }
-
-  const headerKey = req.header("x-api-key");
-  const auth = req.header("authorization");
-  const bearer =
-    auth && auth.toLowerCase().startsWith("bearer ")
-      ? auth.slice(7).trim()
-      : undefined;
-
-  const provided = headerKey ?? bearer;
-
-  if (!provided || provided !== expected) {
-    next(
-      new AppError("UNAUTHORIZED", "Invalid or missing admin API key", 401),
-    );
-    return;
-  }
-
   next();
 };
+
+/** Typed accessor for handlers mounted behind requireAuth. No `!` needed. */
+export function authOf(req: Request): AuthContext {
+  if (!req.auth) throw new AppError("UNAUTHORIZED", "Not authenticated", 401);
+  return req.auth;
+}
 
 
 ================================================
@@ -1685,20 +1751,15 @@ export const globalRateLimiter: RequestHandler = (req, res, next) => {
  * POST /jobs â€“ key by tenantId if present, else IP.
  * Note: body is available only after express.json().
  */
+/**
+ * POST /jobs is keyed by tenant. requireAuth runs first, so req.auth is always set here.
+ * Keying on body.tenantId would let a client rotate tenant names to dodge the limit.
+ */
 const createJobKeyGenerator: ValueDeterminingMiddleware<string> = (
   req: Request,
   _res: Response,
 ) => {
-  const body = req.body as { tenantId?: unknown } | undefined;
-  const tenantId =
-    body && typeof body.tenantId === "string" && body.tenantId.length > 0
-      ? body.tenantId
-      : null;
-
-  if (tenantId) {
-    return `tenant:${tenantId}`;
-  }
-  return `ip:${clientIp(req)}`;
+  return req.auth ? `tenant:${req.auth.tenantId}` : `ip:${clientIp(req)}`;
 };
 
 export const createJobRateLimiter = createRateLimiter({
@@ -1850,7 +1911,10 @@ export const getOutboxStats = asyncHandler(async (_req: Request, res: Response) 
 FILE: apps/job-service/src/modules/admin/admin.route.ts
 ================================================
 import { Router } from "express";
-import { validateBody, validateQuery } from "../../middlewares/validate.middleware.js";
+import {
+  validateBody,
+  validateQuery,
+} from "../../middlewares/validate.middleware.js";
 import {
   cancelDeadBodySchema,
   listDeadJobsQuerySchema,
@@ -1863,11 +1927,14 @@ import {
   listDeadJobs,
   retryDeadJob,
 } from "./admin.controller.js";
-import { adminAuth } from "../../middlewares/admin-auth.middleware.js";
+import {
+  requireAuth,
+  requireAdmin,
+} from "../../middlewares/auth.middleware.js";
 
 const router = Router();
 
-router.use(adminAuth);
+router.use(requireAuth, requireAdmin);
 
 /** List DEAD jobs (DLQ view) */
 router.get("/dead-jobs", validateQuery(listDeadJobsQuerySchema), listDeadJobs);
@@ -1885,11 +1952,11 @@ router.post(
 /** Aggregate job counts by status */
 router.get("/stats", getStats);
 
-
 // unlock “everything” for the frontend
 router.get("/queues", getQueueStats);
 router.get("/outbox-stats", getOutboxStats);
 export default router;
+
 
 
 ================================================
@@ -2175,6 +2242,94 @@ export type OutboxStats = {
 
 
 ================================================
+FILE: apps/job-service/src/modules/auth/auth.route.ts
+================================================
+import { Router } from "express";
+import { z } from "zod";
+import { asyncHandler, AppError } from "@job-platform/shared-utils";
+import { prisma } from "../../infrastructure/prisma.js";
+import { signToken } from "../../middlewares/auth.middleware.js";
+import { validateBody } from "../../middlewares/validate.middleware.js";
+import { createRateLimiter } from "../../middlewares/rate-limit.middleware.js";
+import { DUMMY_HASH, verifyPassword } from "./password.js";
+
+const loginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1).max(256),
+});
+
+const loginLimiter = createRateLimiter({
+  windowMs: 15 * 60_000,
+  limit: 10,
+  prefix: "auth-login",
+  error: { code: "LOGIN_RATE_LIMITED", message: "Too many login attempts. Try later." },
+});
+
+const router = Router();
+
+router.post(
+  "/login",
+  loginLimiter,
+  validateBody(loginSchema),
+  asyncHandler(async (req, res) => {
+    const { email, password } = req.body as z.infer<typeof loginSchema>;
+
+    const user = await prisma.user.findUnique({
+      where: { email: email.toLowerCase() },
+    });
+
+    // Always run one verification, so timing doesn't reveal whether the email exists.
+    const passwordOk = await verifyPassword(user?.passwordHash ?? DUMMY_HASH, password);
+
+    if (!user || !passwordOk) {
+      throw new AppError("INVALID_CREDENTIALS", "Invalid email or password", 401);
+    }
+
+    const token = await signToken({
+      userId: user.id,
+      tenantId: user.tenantId,
+      role: user.role,
+    });
+    res.status(200).json({ success: true, data: { token, expiresIn: 3600 } });
+  }),
+);
+
+export default router;
+
+
+================================================
+FILE: apps/job-service/src/modules/auth/password.ts
+================================================
+import argon2 from "argon2";
+
+// argon2id with OWASP-recommended parameters (memory 19 MiB, 2 iterations, 1 lane).
+const HASH_OPTIONS = {
+  type: argon2.argon2id,
+  memoryCost: 19456,
+  timeCost: 2,
+  parallelism: 1,
+} as const;
+
+export function hashPassword(plain: string): Promise<string> {
+  return argon2.hash(plain, HASH_OPTIONS);
+}
+
+export function verifyPassword(hash: string, plain: string): Promise<boolean> {
+  return argon2.verify(hash, plain);
+}
+
+/**
+ * A real hash of a random value, computed once at boot. Login verifies against
+ * this when the email is unknown, so response time doesn't reveal whether
+ * the account exists.
+ */
+export const DUMMY_HASH = await argon2.hash(
+  `dummy-${Math.random().toString(36)}`,
+  HASH_OPTIONS,
+);
+
+
+================================================
 FILE: apps/job-service/src/modules/health/health.route.ts
 ================================================
 import { Router } from "express";
@@ -2238,54 +2393,58 @@ export const jobService=new JobService(jobRepository)
 ================================================
 FILE: apps/job-service/src/modules/job/job.controller.ts
 ================================================
+import type { Request, Response } from "express";
 import { asyncHandler } from "@job-platform/shared-utils";
-import type{Request,Response} from 'express'
+import { authOf } from "../../middlewares/auth.middleware.js";
 import { CreateJobInput, ListJobsQuery } from "./job.schema.js";
 import { jobService } from "./job.container.js";
 
-export const create = asyncHandler(async (req:Request,res:Response) => {
-  const body = req.body as CreateJobInput;
-  const job = await jobService.create(body)
+export const create = asyncHandler(async (req: Request, res: Response) => {
+  const job = await jobService.create(req.body as CreateJobInput, authOf(req).tenantId);
   res.status(201).json({ success: true, data: job });
-})
+});
 
 export const getById = asyncHandler(async (req: Request, res: Response) => {
-  const job = await jobService.getById(req.params.id as string)
+  const job = await jobService.getById(req.params.id as string, authOf(req));
   res.status(200).json({ success: true, data: job });
-})
+});
 
-export const list = asyncHandler(async (req: Request, res: Response) => { 
+export const list = asyncHandler(async (req: Request, res: Response) => {
+  const auth = authOf(req);
   const query =
-        (req as Request & { validatedQuery?: ListJobsQuery }).validatedQuery ??
-        (req.query as unknown as ListJobsQuery);
+    (req as Request & { validatedQuery?: ListJobsQuery }).validatedQuery ??
+    (req.query as unknown as ListJobsQuery);
 
-  const result=await jobService.list({status: query.status,
-        type: query.type,
-        tenantId: query.tenantId,
-        page: query.page,
-        limit: query.limit})
+  // Users are pinned to their own tenant. Only admins may filter by another.
+  const tenantId = auth.role === "ADMIN" ? query.tenantId : auth.tenantId;
+
+  const result = await jobService.list({
+    status: query.status,
+    type: query.type,
+    tenantId,
+    page: query.page,
+    limit: query.limit,
+  });
   res.status(200).json({
-        success: true,
-        data: result.items,
-        meta: {
-          total: result.total,
-          page: result.page,
-          limit: result.limit,
-          totalPages: result.totalPages,
-        },
-      });
-  
-})
+    success: true,
+    data: result.items,
+    meta: {
+      total: result.total,
+      page: result.page,
+      limit: result.limit,
+      totalPages: result.totalPages,
+    },
+  });
+});
 
 export const cancel = asyncHandler(async (req: Request, res: Response) => {
-  const reason =
-    typeof req.body?.reason === "string" ? req.body.reason : undefined;
-  const job = await jobService.cancel(req.params.id as string, reason);
+  const reason = typeof req.body?.reason === "string" ? req.body.reason : undefined;
+  const job = await jobService.cancel(req.params.id as string, authOf(req), reason);
   res.status(200).json({ success: true, data: job });
 });
 
 export const retry = asyncHandler(async (req: Request, res: Response) => {
-  const job = await jobService.retry(req.params.id as string);
+  const job = await jobService.retry(req.params.id as string, authOf(req));
   res.status(200).json({ success: true, data: job });
 });
 
@@ -2294,26 +2453,36 @@ export const retry = asyncHandler(async (req: Request, res: Response) => {
 FILE: apps/job-service/src/modules/job/job.interface.ts
 ================================================
 import { Job, type Prisma } from "../../infrastructure/prisma.js";
-import { CreateJobWriteData, ListJobsFilter, ListJobsResult, OutboxEventInput } from "./job.types.js";
+import {
+  CreateJobWriteData,
+  ListJobsFilter,
+  ListJobsResult,
+  OutboxEventInput,
+} from "./job.types.js";
 
 export type JobStatusCounts = Record<string, number>;
 
 export interface JobInterface {
   findById(id: string): Promise<Job | null>;
-  findByIdempotencyKey(key: string): Promise<Job | null>;
+  findByIdempotencyKey(tenantId: string, key: string): Promise<Job | null>;
   createWithOutbox(
     data: CreateJobWriteData,
     events: OutboxEventInput[],
   ): Promise<Job>;
 
-  list(filter: ListJobsFilter): Promise<ListJobsResult>
-   updateStatusWithOutbox(
-      id: string,
-      data: Prisma.JobUpdateInput,
-      events: OutboxEventInput[],
-   ): Promise<Job>
+  list(filter: ListJobsFilter): Promise<ListJobsResult>;
+  updateStatusWithOutbox(
+    id: string,
+    data: Prisma.JobUpdateInput,
+    events: OutboxEventInput[],
+  ): Promise<Job>;
 
-  updateStatusConditionalWithOutbox(id: string, fromStatuses: string[], data: Prisma.JobUpdateInput, events: OutboxEventInput[]): Promise<Job | null>
+  updateStatusConditionalWithOutbox(
+    id: string,
+    fromStatuses: string[],
+    data: Prisma.JobUpdateInput,
+    events: OutboxEventInput[],
+  ): Promise<Job | null>;
   countByStatus(): Promise<JobStatusCounts>;
   countOutboxPending(): Promise<number>;
 }
@@ -2339,11 +2508,11 @@ export class JobRepository implements JobInterface {
       where: { id },
     });
   }
-  async findByIdempotencyKey(key: string): Promise<Job | null> {
-    return prisma.job.findUnique({
-      where: { idempotencyKey: key },
-    });
-  }
+  async findByIdempotencyKey(tenantId: string, key: string): Promise<Job | null> {
+      return prisma.job.findUnique({
+        where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: key } },
+      });
+    }
   /**
    * Create job + outbox row(s) atomically.
    * Why one transaction? Outbox pattern â€” no dual-write with Kafka.
@@ -2364,7 +2533,7 @@ export class JobRepository implements JobInterface {
           maxAttempts: data.maxAttempts??3,
           scheduledAt: data.scheduledAt,
           idempotencyKey: data.idempotencyKey ?? null,
-          tenantId: data.tenantId ?? null,
+          tenantId: data.tenantId,
           attempts: 0,
           cancelRequested: false,
         },
@@ -2505,13 +2674,18 @@ FILE: apps/job-service/src/modules/job/job.route.ts
 ================================================
 import { Router } from "express";
 import { validateBody, validateQuery } from "../../middlewares/validate.middleware.js";
+import { requireAuth } from "../../middlewares/auth.middleware.js";
 import { createJobBodySchema, listJobsQuerySchema } from "./job.schema.js";
 import { create, getById, list, cancel, retry } from "./job.controller.js";
-import {maybeCreateJobRateLimiter } from "../../middlewares/rate-limit.middleware.js";
+import { maybeCreateJobRateLimiter } from "../../middlewares/rate-limit.middleware.js";
 
 const router = Router();
 
-router.post("/", maybeCreateJobRateLimiter,validateBody(createJobBodySchema), create);
+// Every job route requires a valid token. Ordering matters: auth runs before
+// the rate limiter so the limiter can key on tenant.
+router.use(requireAuth);
+
+router.post("/", maybeCreateJobRateLimiter, validateBody(createJobBodySchema), create);
 router.get("/", validateQuery(listJobsQuerySchema), list);
 router.get("/:id", getById);
 router.post("/:id/cancel", cancel);
@@ -2552,8 +2726,7 @@ export const createJobBodySchema = z.object({
   maxAttempts: z.number().int().min(1).max(25).optional(),
   scheduledAt: z.coerce.date().optional().nullable(),
   idempotencyKey: z.string().min(1).max(256).optional().nullable(),
-  tenantId: z.string().min(1).max(128).optional().nullable(),
-});
+}).strict();
 
 export type CreateJobInput = z.infer<typeof createJobBodySchema>;
 
@@ -2575,7 +2748,11 @@ export const jobIdParamsSchema = z.object({
 ================================================
 FILE: apps/job-service/src/modules/job/job.service.ts
 ================================================
-import { ConflictError, generateId, NotFoundError } from "@job-platform/shared-utils";
+import {
+  ConflictError,
+  generateId,
+  NotFoundError,
+} from "@job-platform/shared-utils";
 import { JOB_EVENT_TYPES } from "@job-platform/shared-events";
 import { TOPICS } from "@job-platform/shared-kafka";
 import type { Job, Prisma } from "../../infrastructure/prisma.js";
@@ -2591,17 +2768,21 @@ import { initialStatusForCreate } from "./job.state-machine.js";
 import { logger } from "../../config/logger.js";
 import { enqueueJob } from "../../infrastructure/bullmq.js";
 import { JobStatus } from "@job-platform/shared-types";
+import type { AuthContext } from "../../middlewares/auth.middleware.js";
 
 export class JobService {
   constructor(private readonly repo: JobInterface) {}
 
-  async create(input: CreateJobInput): Promise<Job> {
+  async create(input: CreateJobInput, tenantId: string): Promise<Job> {
     if (input.idempotencyKey) {
-      const existing = await this.repo.findByIdempotencyKey(input.idempotencyKey);
+      const existing = await this.repo.findByIdempotencyKey(
+        tenantId,
+        input.idempotencyKey,
+      );
       if (existing) {
         logger.info("Idempotent create â€“ returning existing job", {
           jobId: existing.id,
-          idempotencyKey: input.idempotencyKey,
+          tenantId,
         });
         return existing;
       }
@@ -2622,7 +2803,7 @@ export class JobService {
       maxAttempts,
       scheduledAt: input.scheduledAt ?? null,
       idempotencyKey: input.idempotencyKey ?? null,
-      tenantId: input.tenantId ?? null,
+      tenantId,
     };
 
     const events: OutboxEventInput[] = [
@@ -2636,7 +2817,7 @@ export class JobService {
           occurredAt: new Date().toISOString(),
           jobId: id,
           jobType: input.type,
-          tenantId: input.tenantId ?? null,
+          tenantId,
           payload: {
             status,
             priority,
@@ -2648,31 +2829,48 @@ export class JobService {
       },
     ];
 
-    const job = await this.repo.createWithOutbox(write, events);
+    let job: Job;
+    try {
+      job = await this.repo.createWithOutbox(write, events);
+    } catch (err) {
+      // Two requests with the same key can both pass the findBy check.
+      // The unique index makes one lose. Return the winner instead of a 500.
+      if (input.idempotencyKey && isUniqueViolation(err)) {
+        const winner = await this.repo.findByIdempotencyKey(
+          tenantId,
+          input.idempotencyKey,
+        );
+        if (winner) return winner;
+      }
+      throw err;
+    }
 
     logger.info("Job created", {
       jobId: job.id,
       status: job.status,
       type: job.type,
+      tenantId,
     });
+
     if (job.status === "QUEUED") {
       try {
-        await enqueueJob(job.id,job.priority)
+        await enqueueJob(job.id, job.priority);
       } catch (err) {
-        // Job is durable in DB; missing queue message is recoverable later
-            logger.error("Failed to enqueue job (DB row exists as QUEUED)", {
-              jobId: job.id,
-              err,
-            });
+        // Job is durable in DB; a missing queue message is recoverable later.
+        logger.error("Failed to enqueue job (DB row exists as QUEUED)", {
+          jobId: job.id,
+          err,
+        });
       }
     }
 
     return job;
   }
 
-  async getById(id: string): Promise<Job> {
+  async getById(id: string, auth: AuthContext): Promise<Job> {
     const job = await this.repo.findById(id);
     if (!job) throw new NotFoundError("Job", id);
+    assertCanAccess(job, auth);
     return job;
   }
 
@@ -2683,74 +2881,82 @@ export class JobService {
    * Cancel a job.
    * Allowed: PENDING | SCHEDULED | QUEUED | RETRYING | RUNNING â†’ CANCELLED
    */
-  async cancel(id: string, reason?: string | null): Promise<Job>{
+  async cancel(
+    id: string,
+    auth: AuthContext,
+    reason?: string | null,
+  ): Promise<Job> {
     const fromStatuses: JobStatus[] = [
       JobStatus.PENDING,
       JobStatus.SCHEDULED,
       JobStatus.RETRYING,
       JobStatus.QUEUED,
-      JobStatus.RUNNING
-    ]
+      JobStatus.RUNNING,
+    ];
     const eventId = generateId();
     const events = [
-        {
-          eventId,
-          eventType: JOB_EVENT_TYPES.CANCELLED,
-          topic: TOPICS.JOB_EVENTS,
-          payload: {
-            eventId,
-            eventType: JOB_EVENT_TYPES.CANCELLED,
-            occurredAt: new Date().toISOString(),
-            jobId: id,
-            jobType: "", // filled after load if you prefer; or pass from pre-read
-            tenantId: null,
-            payload: { reason: reason ?? null },
-          } as Prisma.InputJsonValue,
-        },
-      ];
-    
-      
-    // Optional: pre-read for jobType/tenantId in the event
-      const existing = await this.repo.findById(id);
-    if (!existing) throw new NotFoundError("Job", id);
-
-    events[0]!.payload = {
+      {
         eventId,
         eventType: JOB_EVENT_TYPES.CANCELLED,
-        occurredAt: new Date().toISOString(),
-        jobId: id,
-        jobType: existing.type,
-        tenantId: existing.tenantId,
-        payload: { reason: reason ?? null },
-      } as Prisma.InputJsonValue;
-    const cancelled = await this.repo.updateStatusConditionalWithOutbox(
-        id,
-        fromStatuses,
-        {
-          status: JobStatus.CANCELLED,
-          cancelRequested: true,
-          leaseOwner: null,
-          leaseExpiresAt: null,
-        },
-        events,
-      );
-    
-      if (!cancelled) {
-        throw new ConflictError(`Cannot cancel job in status ${existing.status}`, {
-          status: existing.status,
-        });
-      }
-    
-      logger.info("Job cancelled", { jobId: id, reason: reason ?? null });
-      return cancelled;
-  }
-  async retry(id: string): Promise<Job> {
+        topic: TOPICS.JOB_EVENTS,
+        payload: {
+          eventId,
+          eventType: JOB_EVENT_TYPES.CANCELLED,
+          occurredAt: new Date().toISOString(),
+          jobId: id,
+          jobType: "", // filled after load if you prefer; or pass from pre-read
+          tenantId: null,
+          payload: { reason: reason ?? null },
+        } as Prisma.InputJsonValue,
+      },
+    ];
+
+    // Optional: pre-read for jobType/tenantId in the event
     const existing = await this.repo.findById(id);
     if (!existing) throw new NotFoundError("Job", id);
-  
+    assertCanAccess(existing, auth);
+
+    events[0]!.payload = {
+      eventId,
+      eventType: JOB_EVENT_TYPES.CANCELLED,
+      occurredAt: new Date().toISOString(),
+      jobId: id,
+      jobType: existing.type,
+      tenantId: existing.tenantId,
+      payload: { reason: reason ?? null },
+    } as Prisma.InputJsonValue;
+    const cancelled = await this.repo.updateStatusConditionalWithOutbox(
+      id,
+      fromStatuses,
+      {
+        status: JobStatus.CANCELLED,
+        cancelRequested: true,
+        leaseOwner: null,
+        leaseExpiresAt: null,
+      },
+      events,
+    );
+
+    if (!cancelled) {
+      throw new ConflictError(
+        `Cannot cancel job in status ${existing.status}`,
+        {
+          status: existing.status,
+        },
+      );
+    }
+
+    logger.info("Job cancelled", { jobId: id, reason: reason ?? null });
+    return cancelled;
+  }
+  async retry(id: string, auth: AuthContext): Promise<Job> {
+    const existing = await this.repo.findById(id);
+    if (!existing) throw new NotFoundError("Job", id);
+    assertCanAccess(existing, auth);
+
     const fromStatuses = [JobStatus.FAILED, JobStatus.DEAD];
     const eventId = generateId();
-  
+
     const events = [
       {
         eventId,
@@ -2771,7 +2977,7 @@ export class JobService {
         } as Prisma.InputJsonValue,
       },
     ];
-  
+
     const retried = await this.repo.updateStatusConditionalWithOutbox(
       id,
       fromStatuses,
@@ -2786,23 +2992,46 @@ export class JobService {
       },
       events,
     );
-  
+
     if (!retried) {
       throw new ConflictError(`Cannot retry job in status ${existing.status}`, {
         status: existing.status,
       });
     }
-  
+
     try {
-      await enqueueJob(id,existing.priority);
+      await enqueueJob(id, existing.priority);
     } catch (err) {
-      logger.error("Admin retry: DB is QUEUED but enqueue failed", { jobId: id, err });
+      logger.error("Admin retry: DB is QUEUED but enqueue failed", {
+        jobId: id,
+        err,
+      });
     }
-  
+
     logger.info("Job admin-retried", { jobId: id });
     return retried;
   }
 }
+
+/**
+ * Ownership check. Returns 404 (not 403) for other tenants' jobs so
+ * callers can't probe which job IDs exist.
+ */
+export function assertCanAccess(job: Job, auth: AuthContext): void {
+  if (auth.role === "ADMIN") return;
+  if (job.tenantId !== auth.tenantId) throw new NotFoundError("Job", job.id);
+}
+
+// Duck-typed so the service doesn't import Prisma's error class at runtime.
+function isUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    err.code === "P2002"
+  );
+}
+
 
 
 ================================================
@@ -2868,7 +3097,7 @@ export type CreateJobWriteData = {
   maxAttempts: number;
   scheduledAt: Date | null;
   idempotencyKey: string | null;
-  tenantId: string | null;
+  tenantId: string ;
 };
 export type ListJobsFilter = {
   status?: JobStatus;
@@ -3065,12 +3294,13 @@ export type ListWorkersResult = {
 FILE: apps/job-service/src/types/express.d.ts
 ================================================
 import type { Logger } from "pino";
+import type { AuthContext } from "../middlewares/auth.middleware.js";
 
 declare global {
   namespace Express {
     interface Request {
       log?: Logger;
-      userId?: string;
+      auth?: AuthContext;
     }
   }
 }
@@ -4493,7 +4723,7 @@ export default defineConfig({
 FILE: apps/web/.env.example
 ================================================
 VITE_API_BASE_URL=http://localhost:3010
-VITE_ADMIN_API_KEY=admin_key
+
 
 
 ================================================
@@ -4689,8 +4919,11 @@ FILE: apps/web/src/App.css
 ================================================
 FILE: apps/web/src/App.tsx
 ================================================
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import type { ReactNode } from "react";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { getToken, setUnauthorizedHandler } from "./api/client";
 import { Layout } from "./components/Layout";
+import { Login } from "./pages/Login";
 import { Dashboard } from "./pages/Dashboard";
 import { Jobs } from "./pages/Jobs";
 import { CreateJob } from "./pages/CreateJob";
@@ -4700,11 +4933,27 @@ import { Workers } from "./pages/Workers";
 import { Queues } from "./pages/Queues";
 import { System } from "./pages/System";
 
+// A 401 from any request sends the user back to login.
+setUnauthorizedHandler(() => {
+  window.location.assign("/login");
+});
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  return getToken() ? children : <Navigate to="/login" replace />;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route element={<Layout />}>
+        <Route path="login" element={<Login />} />
+        <Route
+          element={
+            <RequireAuth>
+              <Layout />
+            </RequireAuth>
+          }
+        >
           <Route index element={<Dashboard />} />
           <Route path="jobs" element={<Jobs />} />
           <Route path="jobs/new" element={<CreateJob />} />
@@ -4758,122 +5007,44 @@ createRoot(document.getElementById("root")!).render(
 FILE: apps/web/src/api/client.ts
 ================================================
 const BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3010";
-const ADMIN_KEY = import.meta.env.VITE_ADMIN_API_KEY ?? "";
 
-type ApiOk<T> = { success: true; data: T; meta?: Record<string, unknown> };
-type ApiErr = {
-  success: false;
-  error: { code: string; message: string; details?: unknown };
-};
+// Kept in memory on purpose: not readable by other scripts from localStorage.
+// Tradeoff: a page reload logs the user out. See tradeoffs.
+let token: string | null = null;
+let onUnauthorized: (() => void) | null = null;
 
-export async function apiFetch<T = unknown>(
-  path: string,
-  options: RequestInit & { admin?: boolean } = {},
-): Promise<T> {
-  const { admin, ...init } = options;
+export function setToken(next: string | null): void {
+  token = next;
+}
+
+export function getToken(): string | null {
+  return token;
+}
+
+export function setUnauthorizedHandler(fn: () => void): void {
+  onUnauthorized = fn;
+}
+
+/** Returns the full JSON envelope ({ success, data, meta }), as the pages expect. */
+export async function apiFetch<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  if (!headers.has("Content-Type") && init.body) {
+  if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  if (admin && ADMIN_KEY) headers.set("X-API-Key", ADMIN_KEY);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
 
   const res = await fetch(`${BASE}${path}`, { ...init, headers });
   const json = await res.json();
 
+  if (res.status === 401) {
+    token = null;
+    onUnauthorized?.();
+  }
   if (!res.ok) {
     throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
   }
   return json as T;
 }
-async function request<T>(
-  path: string,
-  init: RequestInit = {},
-  admin = false,
-): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set("Content-Type", "application/json");
-  if (admin && ADMIN_KEY) {
-    headers.set("X-API-Key", ADMIN_KEY);
-  }
-
-  const res = await fetch(`${BASE}${path}`, { ...init, headers });
-  const body = (await res.json()) as ApiOk<T> | ApiErr;
-
-  if (!res.ok || body.success === false) {
-    const msg =
-      body && "error" in body
-        ? body.error.message
-        : `HTTP ${res.status}`;
-    throw new Error(msg);
-  }
-
-  return body.data;
-}
-
-export const api = {
-  // public
-  ready: () =>
-    request<{
-      status: string;
-      checks: Record<string, string>;
-    }>("/ready"),
-
-  listJobs: (q: string = "") =>
-    request<unknown[]>(`/jobs${q ? `?${q}` : ""}`).then(async () => {
-      // list returns { data, meta } â€” adjust if your client only returns data
-      const res = await fetch(`${BASE}/jobs${q ? `?${q}` : ""}`);
-      return res.json();
-    }),
-
-  getJob: (id: string) => request<Record<string, unknown>>(`/jobs/${id}`),
-
-  createJob: (body: unknown) =>
-    request<Record<string, unknown>>("/jobs", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-
-  cancelJob: (id: string, reason?: string) =>
-    request(`/jobs/${id}/cancel`, {
-      method: "POST",
-      body: JSON.stringify({ reason }),
-    }),
-
-  retryJob: (id: string) =>
-    request(`/jobs/${id}/retry`, { method: "POST" }),
-
-  listWorkers: () =>
-    fetch(`${BASE}/workers`).then((r) => r.json()),
-
-  // admin
-  stats: () =>
-    request<Record<string, number>>("/admin/stats", {}, true),
-
-  deadJobs: (q: string = "") =>
-    fetch(`${BASE}/admin/dead-jobs${q ? `?${q}` : ""}`, {
-      headers: { "X-API-Key": ADMIN_KEY },
-    }).then((r) => r.json()),
-
-  retryDead: (id: string) =>
-    request(`/admin/dead-jobs/${id}/retry`, { method: "POST" }, true),
-
-  cancelDead: (id: string, reason?: string) =>
-    request(
-      `/admin/dead-jobs/${id}/cancel`,
-      { method: "POST", body: JSON.stringify({ reason }) },
-      true,
-    ),
-
-  queues: () =>
-    request<{ queue: string; counts: Record<string, number> }>(
-      "/admin/queues",
-      {},
-      true,
-    ),
-
-  outboxStats: () =>
-    request<{ pending: number }>("/admin/outbox-stats", {}, true),
-};
 
 
 ================================================
@@ -4944,7 +5115,6 @@ export function CreateJob() {
 
   const [type, setType] = useState("SEND_EMAIL");
   const [priority, setPriority] = useState("MEDIUM");
-  const [tenantId, setTenantId] = useState("");
   const [maxAttempts, setMaxAttempts] = useState(3);
   const [scheduledAt, setScheduledAt] = useState("");
   const [payloadText, setPayloadText] = useState(
@@ -4967,7 +5137,6 @@ export function CreateJob() {
         payload,
         maxAttempts,
       };
-      if (tenantId.trim()) body.tenantId = tenantId.trim();
       if (scheduledAt.trim()) {
         body.scheduledAt = new Date(scheduledAt).toISOString();
       }
@@ -5031,16 +5200,6 @@ export function CreateJob() {
         </label>
 
         <label className="block space-y-1 text-sm">
-          <span className="text-slate-400">Tenant ID (optional)</span>
-          <input
-            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            placeholder="tenant-1"
-          />
-        </label>
-
-        <label className="block space-y-1 text-sm">
           <span className="text-slate-400">Max attempts</span>
           <input
             type="number"
@@ -5053,7 +5212,9 @@ export function CreateJob() {
         </label>
 
         <label className="block space-y-1 text-sm">
-          <span className="text-slate-400">Scheduled at (optional, local time)</span>
+          <span className="text-slate-400">
+            Scheduled at (optional, local time)
+          </span>
           <input
             type="datetime-local"
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"
@@ -5083,6 +5244,7 @@ export function CreateJob() {
     </div>
   );
 }
+
 
 
 ================================================
@@ -5153,7 +5315,7 @@ function Card({
 export function Dashboard() {
   const stats = useQuery({
     queryKey: ["stats"],
-    queryFn: () => apiFetch<StatsResponse>("/admin/stats", { admin: true }),
+    queryFn: () => apiFetch<StatsResponse>("/admin/stats"),
     refetchInterval: 5000,
   });
 
@@ -5165,14 +5327,14 @@ export function Dashboard() {
 
   const queues = useQuery({
     queryKey: ["queues"],
-    queryFn: () => apiFetch<QueueResponse>("/admin/queues", { admin: true }),
+    queryFn: () => apiFetch<QueueResponse>("/admin/queues"),
     refetchInterval: 5000,
   });
 
   const outbox = useQuery({
     queryKey: ["outbox"],
     queryFn: () =>
-      apiFetch<OutboxResponse>("/admin/outbox-stats", { admin: true }),
+      apiFetch<OutboxResponse>("/admin/outbox-stats" ),
     refetchInterval: 5000,
   });
 
@@ -5281,8 +5443,7 @@ export function DeadLetter() {
 
   const list = useQuery({
     queryKey: ["dead-jobs"],
-    queryFn: () =>
-      apiFetch<DeadJobsResponse>("/admin/dead-jobs?limit=50", { admin: true }),
+    queryFn: () => apiFetch<DeadJobsResponse>("/admin/dead-jobs?limit=50"),
     refetchInterval: 5000,
   });
 
@@ -5338,7 +5499,10 @@ export function DeadLetter() {
           <tbody>
             {items.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-slate-500">
+                <td
+                  colSpan={5}
+                  className="px-3 py-6 text-center text-slate-500"
+                >
                   No dead jobs
                 </td>
               </tr>
@@ -5382,6 +5546,7 @@ export function DeadLetter() {
     </div>
   );
 }
+
 
 
 ================================================
@@ -5467,6 +5632,81 @@ export function Jobs() {
 
 
 ================================================
+FILE: apps/web/src/pages/Login.tsx
+================================================
+import { useState } from "react";
+import type { FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
+import { apiFetch, setToken } from "../api/client";
+
+type LoginResponse = { success: true; data: { token: string; expiresIn: number } };
+
+export function Login() {
+  const navigate = useNavigate();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await apiFetch<LoginResponse>("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      });
+      setToken(res.data.token);
+      navigate("/", { replace: true });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto mt-24 max-w-sm space-y-6">
+      <h1 className="text-2xl font-semibold">Sign in</h1>
+      {error && (
+        <div className="rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-200">
+          {error}
+        </div>
+      )}
+      <form className="space-y-4" onSubmit={onSubmit}>
+        <input
+          type="email"
+          required
+          autoComplete="username"
+          className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"
+          placeholder="Email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <input
+          type="password"
+          required
+          autoComplete="current-password"
+          className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"
+          placeholder="Password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        <button
+          type="submit"
+          disabled={busy}
+          className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 disabled:opacity-50"
+        >
+          {busy ? "Signing inâ€¦" : "Sign in"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+
+================================================
 FILE: apps/web/src/pages/Queues.tsx
 ================================================
 import { useQuery } from "@tanstack/react-query";
@@ -5485,14 +5725,14 @@ type OutboxResponse = {
 export function Queues() {
   const queues = useQuery({
     queryKey: ["queues"],
-    queryFn: () => apiFetch<QueueResponse>("/admin/queues", { admin: true }),
+    queryFn: () => apiFetch<QueueResponse>("/admin/queues"),
     refetchInterval: 3000,
   });
 
   const outbox = useQuery({
     queryKey: ["outbox"],
     queryFn: () =>
-      apiFetch<OutboxResponse>("/admin/outbox-stats", { admin: true }),
+      apiFetch<OutboxResponse>("/admin/outbox-stats"),
     refetchInterval: 3000,
   });
 
@@ -6956,7 +7196,8 @@ FILE: packages/database/package.json
     "build": "tsc -p tsconfig.json",
     "generate": "prisma generate",
     "migrate": "prisma migrate dev --name init",
-    "studio": "prisma studio"
+    "studio": "prisma studio",
+    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.0",
@@ -6965,10 +7206,13 @@ FILE: packages/database/package.json
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
+    "argon2": "^0.45.3",
     "prisma": "^7.10.0",
+    "tsx": "^4.23.18",
     "typescript": "^5.6.3"
   }
 }
+
 
 
 ================================================
@@ -7017,20 +7261,20 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-
 }
 
-enum JobStatus{
-PENDING
-SCHEDULED
-QUEUED
-RUNNING
-COMPLETED
-FAILED
-RETRYING
-DEAD
-CANCELLED
+enum JobStatus {
+  PENDING
+  SCHEDULED
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  RETRYING
+  DEAD
+  CANCELLED
 }
+
 enum JobPriority {
   LOW
   MEDIUM
@@ -7043,65 +7287,123 @@ enum WorkerStatus {
   DRAINING
 }
 
-model Job{
-id             String @id @default(uuid())
-type           String
-priority       JobPriority  @default(MEDIUM)
-status         JobStatus
-payload        Json
-result         Json?
-error          String?
-attempts       Int          @default(0)
-maxAttempts    Int           @default(3)
-leaseOwner     String?
-leaseExpiresAt  DateTime?
-scheduledAt      DateTime?
-idempotencyKey    String?
-tenantId        String?
+model Job {
+  id              String      @id @default(uuid())
+  type            String
+  priority        JobPriority @default(MEDIUM)
+  status          JobStatus
+  payload         Json
+  result          Json?
+  error           String?
+  attempts        Int         @default(0)
+  maxAttempts     Int         @default(3)
+  leaseOwner      String?
+  leaseExpiresAt  DateTime?
+  scheduledAt     DateTime?
+  idempotencyKey  String?
+  tenantId        String
   cancelRequested Boolean     @default(false)
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
   startedAt       DateTime?
   completedAt     DateTime?
 
-  @@unique([idempotencyKey])
-    @@index([status])
-    @@index([status, scheduledAt])
-    @@index([leaseExpiresAt])
-    @@index([status, priority, createdAt])
-    @@index([tenantId])
-    @@map("jobs")
+  @@unique([tenantId, idempotencyKey])
+  @@index([status])
+  @@index([status, scheduledAt])
+  @@index([leaseExpiresAt])
+  @@index([status, priority, createdAt])
+  @@map("jobs")
 }
 
-model Outbox{
-id            String        @id @default(uuid())
-eventId        String       @unique
-eventType       String
-topic            String
-payload           Json
-createdAt          DateTime    @default(now())
-publishedAt          DateTime?
+model Outbox {
+  id          String    @id @default(uuid())
+  eventId     String    @unique
+  eventType   String
+  topic       String
+  payload     Json
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
 
-
-@@index([publishedAt, createdAt])
+  @@index([publishedAt, createdAt])
   @@map("outbox")
-
 }
 
-model Worker{
-id                     String        @id
-capabilities            String[]    // ["SEND_EMAIL", "GENERATE_REPORT"]
-status                  WorkerStatus @default(ONLINE)
-lastHeartbeatAt            DateTime
-registeredAt              DateTime @default(now())
-metadata                   Json?
+model Worker {
+  id              String       @id
+  capabilities    String[] // ["SEND_EMAIL", "GENERATE_REPORT"]
+  status          WorkerStatus @default(ONLINE)
+  lastHeartbeatAt DateTime
+  registeredAt    DateTime     @default(now())
+  metadata        Json?
 
-
-@@index([status, lastHeartbeatAt])
+  @@index([status, lastHeartbeatAt])
   @@map("workers")
-
 }
 
+enum UserRole {
+  ADMIN
+  USER
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  role         UserRole @default(USER)
+  tenantId     String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([tenantId])
+  @@map("users")
+}
+
+
+
+================================================
+FILE: packages/database/prisma/seed.ts
+================================================
+import { createPrismaClient } from "../src/client.js";
+import { hash } from "argon2";
+import "dotenv/config";
+
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is not set");
+
+const prisma = createPrismaClient({ connectionString: url });
+
+const SEED_USERS = [
+  { email: "admin.a@example.com", role: "ADMIN", tenantId: "tenant-a" },
+  { email: "user.a@example.com", role: "USER", tenantId: "tenant-a" },
+  { email: "admin.b@example.com", role: "ADMIN", tenantId: "tenant-b" },
+  { email: "user.b@example.com", role: "USER", tenantId: "tenant-b" },
+] as const;
+
+async function main() {
+  // Read the shared dev password from the environment, never from source.
+  const password = process.env.SEED_PASSWORD;
+  if (!password || password.length < 12) {
+    throw new Error("SEED_PASSWORD must be set and at least 12 characters");
+  }
+
+  const passwordHash = await hash(password, { type: 2, memoryCost: 19456, timeCost: 2, parallelism: 1 });
+
+  for (const u of SEED_USERS) {
+    await prisma.user.upsert({
+      where: { email: u.email },
+      update: { role: u.role, tenantId: u.tenantId, passwordHash },
+      create: { ...u, passwordHash },
+    });
+    console.log(`seeded ${u.email} (${u.role}, ${u.tenantId})`);
+  }
+  await prisma.$disconnect();
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
 
 
 ================================================
@@ -7205,6 +7507,53 @@ CREATE INDEX "workers_status_lastHeartbeatAt_idx" ON "workers"("status", "lastHe
 
 
 ================================================
+FILE: packages/database/prisma/migrations/20261230135012_tenant_scoped_idempotency/migration.sql
+================================================
+-- Backfill rows created before tenants existed. Must run before SET NOT NULL,
+-- or the NOT NULL step fails on the existing NULL row.
+UPDATE "jobs" SET "tenantId" = 'default' WHERE "tenantId" IS NULL;
+
+-- AlterTable
+ALTER TABLE "jobs" ALTER COLUMN "tenantId" SET NOT NULL;
+
+-- DropIndex
+DROP INDEX "jobs_idempotencyKey_key";
+
+-- DropIndex (the composite unique index below covers tenant lookups)
+DROP INDEX "jobs_tenantId_idx";
+
+-- CreateIndex
+CREATE UNIQUE INDEX "jobs_tenantId_idempotencyKey_key" ON "jobs"("tenantId", "idempotencyKey");
+
+
+================================================
+FILE: packages/database/prisma/migrations/20261230161218_init/migration.sql
+================================================
+-- CreateEnum
+CREATE TYPE "UserRole" AS ENUM ('ADMIN', 'USER');
+
+-- CreateTable
+CREATE TABLE "users" (
+    "id" TEXT NOT NULL,
+    "email" TEXT NOT NULL,
+    "passwordHash" TEXT NOT NULL,
+    "role" "UserRole" NOT NULL DEFAULT 'USER',
+    "tenantId" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "users_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE UNIQUE INDEX "users_email_key" ON "users"("email");
+
+-- CreateIndex
+CREATE INDEX "users_tenantId_idx" ON "users"("tenantId");
+
+
+
+================================================
 FILE: packages/database/src/client.ts
 ================================================
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -7237,7 +7586,9 @@ export type {
   JobPriority,
   Prisma,
   Worker,
-  WorkerStatus
+  WorkerStatus,
+  UserRole,
+  User
 } from "./generated/prisma/client.js";
 
 
@@ -7257,7 +7608,9 @@ export type {
   Prisma,
   CreatePrismaOptions,
   Worker,
-  WorkerStatus
+  WorkerStatus,
+  UserRole,
+  User
 } from "./client.js";
 
 
