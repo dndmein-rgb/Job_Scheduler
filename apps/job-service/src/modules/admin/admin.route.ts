@@ -15,6 +15,11 @@ import {
   listDeadJobs,
   retryDeadJob,
 } from "./admin.controller.js";
+import { listUsers, updateUserRole } from "../user/user.controller.js";
+import {
+  listUsersQuerySchema,
+  updateRoleBodySchema,
+} from "../user/user.schema.js";
 import {
   requireAuth,
   requireAdmin,
@@ -40,7 +45,12 @@ router.post(
 /** Aggregate job counts by status */
 router.get("/stats", getStats);
 
-// unlock “everything” for the frontend
+/** Queue and outbox health */
 router.get("/queues", getQueueStats);
 router.get("/outbox-stats", getOutboxStats);
+
+/** User management */
+router.get("/users", validateQuery(listUsersQuerySchema), listUsers);
+router.patch("/users/:id/role", validateBody(updateRoleBodySchema), updateUserRole);
+
 export default router;

@@ -27,6 +27,7 @@ const envSchema = z.object({
   JWT_ISSUER: z.string().default("job-platform"),
   JWT_AUDIENCE: z.string().default("job-platform-api"),
   APP_URL: z.string().url().default("http://localhost:5173"),
+    REPORT_DIR: z.string().default("./storage/reports"),
 });
 
 const parsed = envSchema.safeParse(process.env);

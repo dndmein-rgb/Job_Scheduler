@@ -47,6 +47,7 @@ model Job {
   idempotencyKey  String?
   tenantId        String
   cancelRequested Boolean     @default(false)
+  progress        Int?
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
   startedAt       DateTime?
@@ -135,4 +136,19 @@ model EmailVerificationToken {
 
   @@index([userId])
   @@map("email_verification_tokens")
+}
+
+model RecurringJob {
+  id              String   @id @default(uuid())
+  name            String
+  type            String
+  payload         Json
+  intervalMinutes Int
+  enabled         Boolean  @default(true)
+  nextRunAt       DateTime
+  tenantId        String
+  createdAt       DateTime @default(now())
+
+  @@index([enabled, nextRunAt])
+  @@map("recurring_jobs")
 }

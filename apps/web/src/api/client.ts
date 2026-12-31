@@ -1,9 +1,9 @@
 const BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3010";
 
-// Kept in memory on purpose: not readable by other scripts from localStorage.
-// Tradeoff: a page reload logs the user out. See tradeoffs.
+// Access token lives in memory only. The refresh token is an httpOnly cookie that JS can't read.
 let token: string | null = null;
 let onUnauthorized: (() => void) | null = null;
+let refreshing: Promise<boolean> | null = null;
 
 export function setToken(next: string | null): void {
   token = next;
@@ -17,21 +17,64 @@ export function setUnauthorizedHandler(fn: () => void): void {
   onUnauthorized = fn;
 }
 
-/** Returns the full JSON envelope ({ success, data, meta }), as the pages expect. */
-export async function apiFetch<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+/**
+ * Trades the refresh cookie for a new access token.
+ * Concurrent callers share one in-flight request, so a burst of 401s causes a single refresh.
+ */
+export function refreshSession(): Promise<boolean> {
+  if (!refreshing) {
+    refreshing = (async () => {
+      try {
+        const res = await fetch(`${BASE}/auth/refresh`, {
+          method: "POST",
+          credentials: "include",
+        });
+        if (!res.ok) {
+          token = null;
+          return false;
+        }
+        const json = (await res.json()) as { data: { token: string } };
+        token = json.data.token;
+        return true;
+      } catch {
+        token = null;
+        return false;
+      } finally {
+        refreshing = null;
+      }
+    })();
+  }
+  return refreshing;
+}
+
+/** Returns the full JSON envelope ({ success, data, meta }). */
+export async function apiFetch<T = unknown>(
+  path: string,
+  init: RequestInit = {},
+  retried = false,
+): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
-  const res = await fetch(`${BASE}${path}`, { ...init, headers });
-  const json = await res.json();
+  const res = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
 
-  if (res.status === 401) {
-    token = null;
+  // A 401 on a normal call usually means the access token expired. Refresh once and retry.
+  // Auth endpoints are excluded to avoid loops.
+  if (res.status === 401 && !retried && !path.startsWith("/auth/")) {
+    if (await refreshSession()) {
+      return apiFetch<T>(path, init, true);
+    }
     onUnauthorized?.();
   }
+
+  const json = await res.json();
   if (!res.ok) {
     throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
   }

@@ -1,23 +1,22 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { apiFetch, setToken } from "../api/client";
-
-type SignupResponse = { success: true; data: { token: string; expiresIn: number } };
+import { Link } from "react-router-dom";
+import { useAuth } from "../auth/auth.context";
 
 export function Signup() {
-  const navigate = useNavigate();
+  const { signup } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
 
-    // Client check is UX only; the server validates again.
+    // Client-side check is for UX only. The server validates again.
     if (password !== confirm) {
       setError("Passwords do not match");
       return;
@@ -25,12 +24,7 @@ export function Signup() {
 
     setBusy(true);
     try {
-      const res = await apiFetch<SignupResponse>("/auth/signup", {
-        method: "POST",
-        body: JSON.stringify({ email, password }),
-      });
-      setToken(res.data.token);
-      navigate("/", { replace: true });
+      setMessage(await signup(email, password));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -38,14 +32,31 @@ export function Signup() {
     }
   }
 
+  if (message) {
+    return (
+      <div className="mx-auto mt-24 max-w-sm space-y-4">
+        <h1 className="text-2xl font-semibold">Check your inbox</h1>
+        <p className="text-sm text-slate-300">{message}</p>
+        <p className="text-sm text-slate-400">
+          Didn't get it?{" "}
+          <Link to="/verify-email" className="text-indigo-400 hover:underline">
+            Resend the link
+          </Link>
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto mt-24 max-w-sm space-y-6">
       <h1 className="text-2xl font-semibold">Create account</h1>
+
       {error && (
         <div className="rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-200">
           {error}
         </div>
       )}
+
       <form className="space-y-4" onSubmit={onSubmit}>
         <input
           type="email"
@@ -83,6 +94,7 @@ export function Signup() {
           {busy ? "Creating account…" : "Sign up"}
         </button>
       </form>
+
       <p className="text-center text-sm text-slate-400">
         Already have an account?{" "}
         <Link to="/login" className="text-indigo-400 hover:underline">

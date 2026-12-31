@@ -41,7 +41,15 @@ export enum JobType{
 }
 
 /** Types with a registered processor. Keep in sync with apps/worker/src/processors. */
-export const SUPPORTED_JOB_TYPES = [JobType.SEND_EMAIL] as const;
+export const SUPPORTED_JOB_TYPES = [
+  JobType.SEND_EMAIL,
+  JobType.GENERATE_REPORT,
+  JobType.PROCESS_WEBHOOK,
+  JobType.CLEANUP,
+] as const;
+
+/** Types only admins may create. CLEANUP deletes data, so it is restricted. */
+export const ADMIN_ONLY_JOB_TYPES: readonly JobType[] = [JobType.CLEANUP];
 
 export interface JobPayload{
   [key:string]:unknown

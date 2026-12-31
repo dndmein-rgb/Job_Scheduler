@@ -15,6 +15,7 @@ const envSchema = z.object({
   KAFKA_CLIENT_ID: z.string().default("worker"),
   LEASE_MS: z.coerce.number().default(30_000),
   WORKER_HEARTBEAT_MS: z.coerce.number().default(10_000),
+    REPORT_DIR: z.string().default("./storage/reports"),
 });
 
 const parsed = envSchema.safeParse(process.env);

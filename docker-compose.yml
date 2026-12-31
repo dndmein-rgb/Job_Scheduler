@@ -150,6 +150,9 @@ services:
       RATE_LIMIT_MAX_GLOBAL: "120"
       RATE_LIMIT_MAX_TENANT: "30"
       RATE_LIMIT_MAX_IP: "60"
+      REPORT_DIR: /app/storage/reports
+    volumes:
+      - report_storage:/app/storage/reports
     ports:
       - "3010:3010"
     depends_on:
@@ -174,8 +177,11 @@ services:
       REDIS_URL: "redis://:${REDIS_PASSWORD:-jobplatform}@redis:6379"
       KAFKA_BROKER: kafka:9092
       KAFKA_CLIENT_ID: worker
-      WORKER_CAPABILITIES: SEND_EMAIL,GENERATE_REPORT
       LEASE_MS: "30000"
+      WORKER_CAPABILITIES: SEND_EMAIL,GENERATE_REPORT,PROCESS_WEBHOOK,CLEANUP
+      REPORT_DIR: /app/storage/reports
+    volumes:
+      - report_storage:/app/storage/reports
     depends_on:
       postgres:
         condition: service_healthy
@@ -241,9 +247,8 @@ volumes:
   job_platform_redis_data:
   job_platform_zookeeper_data:
   job_platform_kafka_data:
+  report_storage:
 
 networks:
   job-platform-net:
     driver: bridge
-
-
